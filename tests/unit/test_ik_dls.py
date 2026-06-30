@@ -111,7 +111,7 @@ class TestDLSPrecision:
         assert pos_error < 1e-3, f"位置误差 {pos_error:.6f}m 超过 1mm"
 
     def test_convergence_in_few_iterations(self, solver, arm_model, arm_data):
-        """验证 DLS 在 10 次迭代内收敛到 < 1mm。"""
+        """验证 DLS 在 5 次迭代内收敛到 < 1mm（PRD 要求 2-5 次）。"""
         tcp_id = mujoco.mj_name2id(arm_model, mujoco.mjtObj.mjOBJ_SITE, "tcp")
 
         # 从微弯位姿出发，目标偏离 1cm（小位移应快速收敛）
@@ -125,7 +125,7 @@ class TestDLSPrecision:
 
         qpos, n_iters = solver.solve_with_info(target_pos, target_quat, seed_qpos)
 
-        assert n_iters <= 10, f"迭代次数 {n_iters} 过多"
+        assert n_iters <= 5, f"迭代次数 {n_iters} 超过 PRD 目标 2-5 次"
         arm_data.qpos[:] = qpos
         mujoco.mj_forward(arm_model, arm_data)
         pos_error = np.linalg.norm(arm_data.site_xpos[tcp_id] - target_pos)

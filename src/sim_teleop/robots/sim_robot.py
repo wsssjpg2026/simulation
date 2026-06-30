@@ -17,7 +17,7 @@ import numpy as np
 
 from sim_teleop.ik.base import IKSolver
 from sim_teleop.ik.dls import DLSIKSolver
-from sim_teleop.math.transforms import compute_result, pose_to_matrix
+from sim_teleop.math.transforms import compute_result, pose_to_matrix, quat_to_matrix
 from sim_teleop.sim.sim_thread import SimThread
 
 logger = logging.getLogger(__name__)
@@ -147,11 +147,7 @@ class SimRobot:
         delta_pos = action["delta_pos"]
         delta_quat = action["delta_quat"]
 
-        delta_T = np.eye(4)
-        delta_T[:3, 3] = delta_pos
-        delta_mat = np.zeros(9)
-        mujoco.mju_quat2Mat(delta_mat, delta_quat)
-        delta_T[:3, :3] = delta_mat.reshape(3, 3)
+        delta_T = quat_to_matrix(delta_pos, delta_quat)
 
         if self._T_zero is None:
             self.reset_reference()

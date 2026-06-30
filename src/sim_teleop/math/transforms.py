@@ -14,6 +14,24 @@ import mujoco
 import numpy as np
 
 
+def _mat_to_rpy(R: np.ndarray) -> np.ndarray:
+    """从 3×3 旋转矩阵提取 [roll, pitch, yaw]（Rz·Ry·Rx 外旋顺序）。"""
+    pitch = np.arctan2(-R[2, 0], np.sqrt(R[0, 0] ** 2 + R[1, 0] ** 2))
+    roll = np.arctan2(R[2, 1], R[2, 2])
+    yaw = np.arctan2(R[1, 0], R[0, 0])
+    return np.array([roll, pitch, yaw])
+
+
+def quat_to_matrix(position: np.ndarray, quat: np.ndarray) -> np.ndarray:
+    """从 position + quaternion [w,x,y,z] 直接构建 4×4 齐次变换矩阵。"""
+    T = np.eye(4)
+    T[:3, 3] = position
+    mat_flat = np.zeros(9)
+    mujoco.mju_quat2Mat(mat_flat, quat)
+    T[:3, :3] = mat_flat.reshape(3, 3)
+    return T
+
+
 def quat_to_rpy(quat: np.ndarray) -> np.ndarray:
     """将四元数 [w,x,y,z] 转为 rpy [roll, pitch, yaw]。
 
@@ -22,11 +40,7 @@ def quat_to_rpy(quat: np.ndarray) -> np.ndarray:
     """
     mat_flat = np.zeros(9)
     mujoco.mju_quat2Mat(mat_flat, quat)
-    R = mat_flat.reshape(3, 3)
-    pitch = np.arctan2(-R[2, 0], np.sqrt(R[0, 0] ** 2 + R[1, 0] ** 2))
-    roll = np.arctan2(R[2, 1], R[2, 2])
-    yaw = np.arctan2(R[1, 0], R[0, 0])
-    return np.array([roll, pitch, yaw])
+    return _mat_to_rpy(mat_flat.reshape(3, 3))
 
 
 def pose_to_matrix(
@@ -71,14 +85,8 @@ def matrix_to_pose(T: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         rpy: [roll, pitch, yaw]（rad）
     """
     position = T[:3, 3].copy()
-    R = T[:3, :3]
-
-    # 从旋转矩阵提取 rpy（Rz * Ry * Rx 外旋顺序的逆）
-    pitch = np.arctan2(-R[2, 0], np.sqrt(R[0, 0] ** 2 + R[1, 0] ** 2))
-    roll = np.arctan2(R[2, 1], R[2, 2])
-    yaw = np.arctan2(R[1, 0], R[0, 0])
-
-    return position, np.array([roll, pitch, yaw])
+    rpy = _mat_to_rpy(T[:3, :3])
+    return position, rpy
 
 
 def matmul(A: np.ndarray, B: np.ndarray) -> np.ndarray:
