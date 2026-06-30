@@ -1,8 +1,8 @@
 """DLS (Damped Least Squares) 逆运动学求解器。
 
 用 mj_jacSite 算 Jacobian，迭代修正关节角度直到收敛。
-算法：dq = W J^T (J W J^T + λ²I)^{-1} dx
-其中 W 是位置-旋转权重对角矩阵。
+算法：dq = J^T (J J^T + λ²I)^{-1} * (W·dx)
+其中 W 是对角权重矩阵（旋转误差乘以 rot_weight 降权）。
 """
 
 from __future__ import annotations

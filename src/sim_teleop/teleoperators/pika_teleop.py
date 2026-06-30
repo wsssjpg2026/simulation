@@ -13,10 +13,20 @@ import logging
 import mujoco
 import numpy as np
 
-from sim_teleop.math.transforms import compute_delta, pose_to_matrix, quat_to_rpy
+from sim_teleop.math.transforms import compute_delta
 from sim_teleop.pose.base import PoseSource
 
 logger = logging.getLogger(__name__)
+
+
+def _pose_to_matrix(pos: np.ndarray, quat: np.ndarray) -> np.ndarray:
+    """从 position + quaternion [w,x,y,z] 直接构建 4×4 齐次变换矩阵。"""
+    T = np.eye(4)
+    T[:3, 3] = pos
+    mat_flat = np.zeros(9)
+    mujoco.mju_quat2Mat(mat_flat, quat)
+    T[:3, :3] = mat_flat.reshape(3, 3)
+    return T
 
 
 class PikaSenseTeleoperator:
@@ -85,8 +95,7 @@ class PikaSenseTeleoperator:
     def reset_reference(self) -> None:
         """锁定当前位姿为基准 T_begin（episode 开始时调用）。"""
         pos, rot = self._pose_source.get_latest_pose()
-        rpy = quat_to_rpy(rot)
-        self._T_begin = pose_to_matrix(pos, rpy)
+        self._T_begin = _pose_to_matrix(pos, rot)
         logger.debug("T_begin locked at pos=%s", pos)
 
     def get_action(self) -> dict:
@@ -98,8 +107,7 @@ class PikaSenseTeleoperator:
             self.reset_reference()
 
         pos, rot = self._pose_source.get_latest_pose()
-        rpy = quat_to_rpy(rot)
-        T_end = pose_to_matrix(pos, rpy)
+        T_end = _pose_to_matrix(pos, rot)
 
         dT = compute_delta(self._T_begin, T_end)
 

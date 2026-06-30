@@ -1,8 +1,8 @@
 """SimRobot — LeRobot Robot 适配器（MuJoCo 仿真被控端）。
 
-实现 LeRobot Robot 接口。内部持有 MuJoCo 模型、IK Solver 和后台仿真线程。
-send_action(ΔT) 接收笛卡尔增量，内部计算 Result + IK → 关节角度，
-返回关节角度（ADR-0001, ADR-0002）。
+实现 LeRobot Robot 接口。connect() 加载 MuJoCo 模型、创建 IK Solver、
+启动后台仿真线程。send_action(ΔT) 接收笛卡尔增量，内部计算
+Result + IK → 关节角度，返回关节角度（ADR-0001, ADR-0002）。
 
 切换机械臂品牌只需改 MJCF 路径和 IK Solver 配置，Teleop 完全不动。
 """
@@ -26,13 +26,13 @@ logger = logging.getLogger(__name__)
 class SimRobot:
     """MuJoCo 仿真机器人适配器。
 
-    实现 LeRobot Robot 接口。
+    实现 LeRobot Robot 接口。模型在 connect() 中加载。
 
     Args:
         mjcf_path: MJCF 模型文件路径
-        joint_names: 关节名称列表（顺序 = qpos 顺序）
+        joint_names: 关节名称列表（顺序 = qpos 顺序；None 时从模型自动检测）
         site_name: TCP site 名称
-        ik_solver: IK 求解器（None 时自动创建 DLSIKSolver）
+        ik_solver: IK 求解器（None 时在 connect() 中自动创建 DLSIKSolver）
         scale: 运动缩放因子（ADR-0002 中的 s）
         r_adjust_rpy: 坐标系对齐旋转 [roll, pitch, yaw]（rad）
         sim_freq: 仿真线程频率（Hz）
@@ -51,30 +51,18 @@ class SimRobot:
         sim_freq: float = 500.0,
     ):
         self._mjcf_path = str(mjcf_path)
-        self._model = mujoco.MjModel.from_xml_path(self._mjcf_path)
+        self._joint_names = joint_names
         self._site_name = site_name
-        self._site_id = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_SITE, site_name)
+        self._ik_solver_arg = ik_solver
         self._scale = scale
-        self._r_adjust = pose_to_matrix(np.zeros(3), np.array(r_adjust_rpy))
+        self._r_adjust_rpy = np.array(r_adjust_rpy)
         self._sim_freq = sim_freq
 
-        if joint_names is None:
-            self._joint_names = [self._model.joint(i).name for i in range(self._model.njnt)]
-        else:
-            self._joint_names = joint_names
-
-        self._joint_ids = [
-            mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_JOINT, name)
-            for name in self._joint_names
-        ]
-        self._qpos_adr = [self._model.jnt_qposadr[jid] for jid in self._joint_ids]
-        self._dof_adr = [self._model.jnt_dofadr[jid] for jid in self._joint_ids]
-
-        if ik_solver is not None:
-            self._ik_solver = ik_solver
-        else:
-            self._ik_solver = DLSIKSolver(self._model, site_name=site_name)
-
+        self._model: mujoco.MjModel | None = None
+        self._site_id: int | None = None
+        self._qpos_adr: list[int] | None = None
+        self._r_adjust: np.ndarray | None = None
+        self._ik_solver: IKSolver | None = None
         self._sim_thread: SimThread | None = None
         self._connected = False
         self._T_zero: np.ndarray | None = None
@@ -98,6 +86,24 @@ class SimRobot:
         return True
 
     def connect(self, calibrate: bool = True) -> None:
+        self._model = mujoco.MjModel.from_xml_path(self._mjcf_path)
+        self._site_id = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_SITE, self._site_name)
+        self._r_adjust = pose_to_matrix(np.zeros(3), self._r_adjust_rpy)
+
+        if self._joint_names is None:
+            self._joint_names = [self._model.joint(i).name for i in range(self._model.njnt)]
+
+        joint_ids = [
+            mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_JOINT, name)
+            for name in self._joint_names
+        ]
+        self._qpos_adr = [self._model.jnt_qposadr[jid] for jid in joint_ids]
+
+        if self._ik_solver_arg is not None:
+            self._ik_solver = self._ik_solver_arg
+        else:
+            self._ik_solver = DLSIKSolver(self._model, site_name=self._site_name)
+
         self._sim_thread = SimThread(self._model, sim_freq=self._sim_freq)
         self._sim_thread.start()
         self._connected = True
@@ -173,14 +179,10 @@ class SimRobot:
             data.qpos[:] = snap.qpos
 
         mujoco.mj_forward(self._model, data)
-        tcp_pos = data.site_xpos[self._site_id].copy()
-        tcp_mat = data.site_xmat[self._site_id].reshape(3, 3).copy()
-        tcp_rpy = np.zeros(3)
-        tcp_rpy[0] = np.arctan2(tcp_mat[2, 1], tcp_mat[2, 2])
-        tcp_rpy[1] = np.arctan2(-tcp_mat[2, 0], np.sqrt(tcp_mat[0, 0] ** 2 + tcp_mat[1, 0] ** 2))
-        tcp_rpy[2] = np.arctan2(tcp_mat[1, 0], tcp_mat[0, 0])
-        self._T_zero = pose_to_matrix(tcp_pos, tcp_rpy)
-        logger.debug("T_zero locked at TCP pos=%s", tcp_pos)
+        self._T_zero = np.eye(4)
+        self._T_zero[:3, 3] = data.site_xpos[self._site_id]
+        self._T_zero[:3, :3] = data.site_xmat[self._site_id].reshape(3, 3)
+        logger.debug("T_zero locked at TCP pos=%s", self._T_zero[:3, 3])
 
     # ── 内部工具 ──────────────────────────────────────────────────
 

@@ -178,8 +178,49 @@ class TestComputeResult:
         expected = matmul(T_zero, apply_scale(dT, s))
         np.testing.assert_allclose(result, expected, atol=1e-10)
 
+    def test_result_with_nontrivial_r_adjust_translation(self):
+        """非平凡 R_adjust 时，平移增量在调整坐标系中变换。
 
-# ── quat_to_rpy ──────────────────────────────────────────────────
+        R_adjust 绕 z 旋转 90°，ΔT 纯 x 平移 → Result 中增量变为 y 方向。
+        """
+        T_zero = pose_to_matrix([0.0, 0.0, 0.0], [0.0, 0.0, 0.0])
+        dT = pose_to_matrix([0.1, 0.0, 0.0], [0.0, 0.0, 0.0])
+        R_adjust = pose_to_matrix([0.0, 0.0, 0.0], [0.0, 0.0, np.pi / 2])
+        result = compute_result(T_zero, dT, R_adjust, scale=1.0)
+        # inv(Rz(90°)) * [0.1,0,0] → [0, -0.1, 0]
+        np.testing.assert_allclose(result[:3, 3], [0.0, -0.1, 0.0], atol=1e-10)
+
+    def test_result_with_nontrivial_r_adjust_preserves_formula(self):
+        """验证 Result = T_zero * inv(R) * Scale(ΔT, s) * R 数学正确性。
+
+        用数值方式构造期望值，独立于 compute_result 的实现。
+        """
+        T_zero = pose_to_matrix([0.3, 0.1, 0.2], [0.1, 0.0, 0.0])
+        dT = pose_to_matrix([0.05, 0.0, 0.0], [0.0, 0.2, 0.0])
+        R_adjust = pose_to_matrix([0.0, 0.0, 0.0], [0.0, 0.0, np.pi / 4])
+        s = 2.0
+
+        result = compute_result(T_zero, dT, R_adjust, s)
+
+        # 手动构建期望值
+        scaled = apply_scale(dT, s)
+        expected = matmul(
+            T_zero,
+            matmul(matmul(invert(R_adjust), scaled), R_adjust),
+        )
+        np.testing.assert_allclose(result, expected, atol=1e-10)
+
+    def test_r_adjust_rotation_changes_result(self):
+        """R_adjust 旋转和单位矩阵给出不同结果。"""
+        T_zero = pose_to_matrix([0.0, 0.0, 0.0], [0.0, 0.0, 0.0])
+        dT = pose_to_matrix([0.1, 0.0, 0.0], [0.0, 0.0, 0.0])
+        R_identity = np.eye(4)
+        R_rotated = pose_to_matrix([0.0, 0.0, 0.0], [0.0, 0.0, np.pi / 3])
+
+        result_id = compute_result(T_zero, dT, R_identity, scale=1.0)
+        result_rot = compute_result(T_zero, dT, R_rotated, scale=1.0)
+
+        assert not np.allclose(result_id, result_rot)
 
 
 class TestQuatToRpy:

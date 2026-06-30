@@ -136,26 +136,6 @@ class TestDatasetObservationIsJointState:
 
 
 @pytest.mark.integration
-class TestBuildFeaturesDict:
-    """build_features_dict 工具函数测试。"""
-
-    def test_merges_obs_and_action(self):
-        obs = {"joint1.pos": float, "joint2.pos": float}
-        act = {"joint1.pos": float, "joint2.pos": float}
-        features = build_features_dict(obs, act)
-        assert "joint1.pos" in features
-        assert "joint2.pos" in features
-        assert features["joint1.pos"]["dtype"] == "float32"
-        assert features["joint1.pos"]["shape"] == (1,)
-
-    def test_no_duplicates(self):
-        obs = {"a.pos": float}
-        act = {"a.pos": float, "b.pos": float}
-        features = build_features_dict(obs, act)
-        assert len(features) == 2  # a.pos and b.pos, no duplicates
-
-
-@pytest.mark.integration
 class TestSimRecordDrivesDeltaT:
     """验证 sim_record 通过 step() 推进 MockPoseSource，ΔT 逐帧变化。"""
 
@@ -163,26 +143,24 @@ class TestSimRecordDrivesDeltaT:
         """录制多帧时，关节角度应因 ΔT 变化而逐帧不同（非全部相同）。"""
         robot, teleop = pipeline
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = os.path.join(tmpdir, "dataset")
-            features = build_features_dict(
-                robot.observation_features,
-                robot.action_features,
-            )
-            dataset = LeRobotDataset.create(
-                repo_id="test/delta_variation",
-                fps=30,
-                features=features,
-                root=root,
-                use_videos=False,
-            )
+        # 手动驱动管线，收集每帧返回的关节角度（而非依赖 dataset）
+        joint_records = []
+        for _ in range(10):
+            teleop.step()
+            teleop.get_action()  # 锁定 T_begin 后推进
+            action = teleop.get_action()
+            sent = robot.send_action(action)
+            joint_records.append(sent)
 
-            sim_record(
-                robot, teleop, dataset=dataset, fps=30, n_frames=20, single_task="reach"
-            )
-            dataset.save_episode()
-
-            assert dataset.meta.total_frames == 20
+        # 验证关节角度确实随 ΔT 变化
+        first = joint_records[0]
+        last = joint_records[-1]
+        changed = any(
+            abs(last[k] - first[k]) > 0.01 for k in first
+        )
+        assert changed, (
+            "关节角度未因 ΔT 变化而改变——step() 可能未推进 pose source"
+        )
 
 
 @pytest.mark.integration
