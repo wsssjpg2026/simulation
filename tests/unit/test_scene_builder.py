@@ -7,6 +7,7 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
+import pytest
 
 from sim_teleop.scene.builder import SceneBuilder
 from sim_teleop.scene.objects import SceneConfig
@@ -71,38 +72,36 @@ def _make_single_config(mjcf_path=TEST_ARM):
     }
 
 
+@pytest.fixture
+def built_dual():
+    """构建并返回双臂场景 (model, meta)。"""
+    builder = SceneBuilder(_make_dual_config())
+    return builder.build()
+
+
 class TestDualArmScene:
-    def test_builds_valid_model(self):
-        cfg = _make_dual_config()
-        builder = SceneBuilder(cfg)
-        model, meta = builder.build()
+    def test_builds_valid_model(self, built_dual):
+        model, _ = built_dual
         assert model is not None
         assert isinstance(model, mujoco.MjModel)
 
-    def test_has_dual_arm_bodies(self):
-        cfg = _make_dual_config()
-        builder = SceneBuilder(cfg)
-        model, _ = builder.build()
+    def test_has_dual_arm_bodies(self, built_dual):
+        model, _ = built_dual
         left_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "base_l")
         right_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "base_r")
         assert left_id >= 0
         assert right_id >= 0
 
-    def test_has_tcp_sites(self):
-        cfg = _make_dual_config()
-        builder = SceneBuilder(cfg)
-        model, meta = builder.build()
+    def test_has_tcp_sites(self, built_dual):
+        model, meta = built_dual
         for side in ("left", "right"):
             tcp_id = mujoco.mj_name2id(
                 model, mujoco.mjtObj.mjOBJ_SITE, meta.tcp_sites[side]
             )
             assert tcp_id >= 0, f"TCP site for {side} not found"
 
-    def test_has_actuators(self):
-        cfg = _make_dual_config()
-        builder = SceneBuilder(cfg)
-        model, _ = builder.build()
-        # 6 actuators per arm × 2
+    def test_has_actuators(self, built_dual):
+        model, _ = built_dual
         assert model.nu == 12
 
     def test_has_table_body(self):
@@ -119,28 +118,20 @@ class TestDualArmScene:
         cube_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "red_cube")
         assert cube_id >= 0
 
-    def test_has_ground_plane(self):
-        cfg = _make_dual_config()
-        builder = SceneBuilder(cfg)
-        model, _ = builder.build()
-        # Ground plane is a geom in worldbody
-        has_plane = False
-        for i in range(model.ngeom):
-            if model.geom(i).type == mujoco.mjtGeom.mjGEOM_PLANE:
-                has_plane = True
-                break
+    def test_has_ground_plane(self, built_dual):
+        model, _ = built_dual
+        has_plane = any(
+            model.geom(i).type == mujoco.mjtGeom.mjGEOM_PLANE
+            for i in range(model.ngeom)
+        )
         assert has_plane
 
-    def test_has_gravity(self):
-        cfg = _make_dual_config()
-        builder = SceneBuilder(cfg)
-        model, _ = builder.build()
+    def test_has_gravity(self, built_dual):
+        model, _ = built_dual
         np.testing.assert_allclose(model.opt.gravity, [0, 0, -9.81], atol=1e-4)
 
-    def test_base_positions_correct(self):
-        cfg = _make_dual_config()
-        builder = SceneBuilder(cfg)
-        model, _ = builder.build()
+    def test_base_positions_correct(self, built_dual):
+        model, _ = built_dual
         left_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "base_l")
         right_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "base_r")
         np.testing.assert_allclose(model.body_pos[left_id], [-0.3, 0.3, 0.0], atol=1e-6)

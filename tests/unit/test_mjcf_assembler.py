@@ -161,7 +161,6 @@ class TestTCPSiteCreation:
         with caplog.at_level("WARNING"):
             xml, meta = asm.build_single_arm(ee_body="nonexistent_body")
         assert "nonexistent_body" in caplog.text
-        # No TCP site created
         model = mujoco.MjModel.from_xml_string(xml)
         assert model.nsite == 0
 
@@ -191,7 +190,6 @@ class TestActuatorInjection:
         return MjcfAssembler(str(p))
 
     def test_injects_when_missing(self, no_act_assembler):
-        no_act_assembler.build_single_arm(ee_body="hand")
         xml, _ = no_act_assembler.build_single_arm(ee_body="hand")
         model = mujoco.MjModel.from_xml_string(xml)
         assert model.nu == 2
@@ -235,6 +233,34 @@ class TestSingleArmLightDedup:
         asm = MjcfAssembler(str(p))
         xml, _ = asm.build_single_arm(ee_body="hand")
         assert xml.count("<light") == 1
+
+
+class TestAssetPreservation:
+    """源 MJCF 的 <asset> 段（mesh 声明等）应在组装后保留。"""
+
+    def test_asset_section_preserved(self, tmp_path):
+        xml_with_asset = """<mujoco>
+          <compiler angle="radian"/>
+          <asset>
+            <mesh name="link_mesh" file="link.stl"/>
+          </asset>
+          <worldbody>
+            <body name="base">
+              <joint name="j1" type="hinge" axis="0 0 1"/>
+              <geom type="mesh" mesh="link_mesh" size="0.05"/>
+              <body name="hand" pos="0 0 0.1">
+                <geom type="sphere" size="0.02"/>
+                <site name="tcp" size="0.01"/>
+              </body>
+            </body>
+          </worldbody>
+        </mujoco>"""
+        p = tmp_path / "asset.xml"
+        p.write_text(xml_with_asset)
+        asm = MjcfAssembler(str(p))
+        xml, _ = asm.build_single_arm(ee_body="hand")
+        assert "<mesh" in xml
+        assert 'file="link.stl"' in xml
 
 
 class TestDoubleSuffixProtection:

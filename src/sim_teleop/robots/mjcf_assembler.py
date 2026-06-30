@@ -151,19 +151,20 @@ class MjcfAssembler:
     # ── 内部工具 ──────────────────────────────────────────────────
 
     def _new_skeleton(self, model_name: str) -> tuple[ET.Element, ET.Element]:
-        """创建新 MJCF 骨架（保留源 compiler/option/default + worldbody 非 body 元素）。
+        """创建新 MJCF 骨架。
+
+        保留源 compiler/option/default/asset + worldbody 非 body 元素（如 light）。
+        asset 段（mesh 等）被保留以支持 mesh-based 机械臂 MJCF——双臂共享同一组
+        asset 声明是正确的，因为 _suffix_names 不修改 geom 的 mesh 引用。
 
         Returns:
             (root element, worldbody element)
         """
         new_root = ET.Element("mujoco", attrib={"model": model_name})
-        for tag in ("compiler", "option"):
+        for tag in ("compiler", "option", "default", "asset"):
             src = self._root.find(tag)
             if src is not None:
                 new_root.append(copy.deepcopy(src))
-        src_default = self._root.find("default")
-        if src_default is not None:
-            new_root.append(copy.deepcopy(src_default))
 
         new_worldbody = ET.SubElement(new_root, "worldbody")
         for child in self._root.findall("./worldbody/*"):
@@ -225,7 +226,7 @@ class MjcfAssembler:
 
     @staticmethod
     def _collect_joint_names(worldbody: ET.Element, suffix: str) -> list[str]:
-        """收集 worldbody 树中所有 hinge joint 名称。"""
+        """收集 worldbody 树中所有 joint 名称。"""
         names = []
         for joint in worldbody.iter("joint"):
             name = joint.get("name") or ""
