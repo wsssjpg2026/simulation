@@ -159,22 +159,23 @@ class TestSnapshotWithCameras:
 
 @pytest.mark.integration
 class TestTimeSynchronization:
-    def test_image_age_within_render_interval(self, sim_with_cameras):
-        """图像年龄（step_count - last_render_step）受限于渲染间隔。
+    def test_qpos_and_images_strictly_synchronized(self, sim_with_cameras):
+        """qpos 和图像严格来自同一次 mj_step 后的状态（ADR-0004）。
 
-        sim_freq=500, fps=30 → render_every_n = round(500/30) = 17。
-        图像与 qpos 的物理状态最多差 17 步（34ms）。
+        快照在渲染步冻结 qpos + images，step_count == last_render_step。
+        两者绝不会来自不同的物理状态。
         """
         time.sleep(0.1)
         snap = sim_with_cameras.get_snapshot()
         assert snap.step_count > 0
-        assert snap.last_render_step > 0
+        assert snap.last_render_step == snap.step_count
 
-        max_render_every_n = max(1, round(500.0 / 30.0))
-        age = snap.step_count - snap.last_render_step
-        assert age <= max_render_every_n, (
-            f"图像年龄 {age} 步超出渲染间隔 {max_render_every_n}"
-        )
+    def test_no_renderer_step_count_equals_last_render(self, sim_thread):
+        """无渲染器时，step_count == last_render_step（每步冻结 = 当前）。"""
+        time.sleep(0.05)
+        snap = sim_thread.get_snapshot()
+        assert snap.step_count > 0
+        assert snap.last_render_step == snap.step_count
 
     def test_image_changes_with_arm_position(self, sim_with_cameras):
         """移动机械臂后，腕部相机图像发生变化（证明图像反映当前状态）。"""

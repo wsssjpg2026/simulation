@@ -122,6 +122,7 @@ tests/
 │   └── test_collision_monitor.py     # 安全: 穿透检测
 └── integration/                      # 集成测试（MockPoseSource, 无硬件）
     ├── test_sim_thread.py            # 后台线程: 快照同步, 帧率
+    ├── test_sim_robot_cameras.py     # SimRobot 相机观测: EGL 渲染端到端
     ├── test_record_loop.py           # 完整录制流程: record→add_frame→save_episode
     └── test_cross_brand.py           # L3 验证: 同 mock 数据, 不同 MJCF 配置
 ```

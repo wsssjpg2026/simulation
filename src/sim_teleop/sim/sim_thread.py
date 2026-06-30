@@ -4,9 +4,10 @@
 主控制线程通过 send_action() 写目标、get_snapshot() 读原子快照，
 两者均非阻塞，通过同一锁保护数据一致性。
 
-当配置了相机渲染器时（ADR-0004），mj_step 之后在同一锁内渲染所有相机，
-保证三路相机之间的图像严格时间同步。由于帧降频，图像的物理状态与 qpos
-可能相差最多一个渲染间隔。
+当配置了相机渲染器时（ADR-0004），mj_step 之后在同一锁内渲染所有相机。
+qpos 和 images 在渲染步**同时冻结**，保证快照中两者严格来自同一物理状态。
+帧降频期间（两次渲染之间），快照保留上一次渲染步的冻结状态——qpos 与 images
+始终配对，不会错配。
 """
 
 from __future__ import annotations
@@ -30,13 +31,16 @@ logger = logging.getLogger(__name__)
 class SimSnapshot:
     """某一物理时刻的原子状态快照。
 
+    qpos、qvel 和 images 严格来自同一次 mj_step 后的物理状态。
+    有渲染器时，它们在渲染步被冻结；无渲染器时，每步冻结（= 当前状态）。
+
     Attributes:
-        qpos: 关节位置拷贝
-        qvel: 关节速度拷贝
+        qpos: 关节位置拷贝（与 images 同源）
+        qvel: 关节速度拷贝（与 images 同源）
         timestamp: 快照时间戳
         images: 相机名 → 图像数组（无相机时为空字典）
-        step_count: 该快照对应的 sim 线程步计数
-        last_render_step: 最后一次渲染时的步计数（无渲染器时等于 step_count）
+        step_count: 快照冻结时的 sim 线程步计数
+        last_render_step: 同 step_count（保留字段以兼容外部代码）
     """
 
     qpos: np.ndarray
@@ -54,8 +58,8 @@ class SimThread:
     写入目标关节角度（控制线程调用），通过 get_snapshot() 读取当前状态
     （原子快照）。所有操作通过 threading.Lock 保护。
 
-    当 ``renderer`` 不为 None 时，mj_step 后在同一锁内渲染所有相机，
-    图像与关节角度保证来自同一物理状态。
+    快照同步策略（ADR-0004）：有渲染器时，qpos+images 在渲染步同时冻结，
+    保证严格时间同步；无渲染器时，每步冻结 qpos（= 当前状态）。
 
     Args:
         model: MuJoCo MjModel
@@ -80,8 +84,11 @@ class SimThread:
         self._shutdown_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._step_count = 0
+
+        self._frozen_qpos = model.qpos0.copy()
+        self._frozen_qvel = np.zeros(model.nv)
         self._last_images: dict[str, np.ndarray] = {}
-        self._last_render_step = 0
+        self._frozen_step = 0
 
     @property
     def data(self) -> mujoco.MjData:
@@ -98,6 +105,10 @@ class SimThread:
             return
         self._shutdown_event.clear()
         self._step_count = 0
+        self._frozen_qpos = self._model.qpos0.copy()
+        self._frozen_qvel = np.zeros(self._model.nv)
+        self._last_images = {}
+        self._frozen_step = 0
         self._thread = threading.Thread(target=self._run, daemon=True, name="sim-thread")
         self._thread.start()
         logger.info("SimThread started at %.0f Hz", self._sim_freq)
@@ -116,21 +127,20 @@ class SimThread:
             self._target_qpos = target.copy()
 
     def get_snapshot(self) -> SimSnapshot:
-        """读取当前状态原子快照（控制线程调用，非阻塞）。
+        """读取冻结的原子快照（控制线程调用，非阻塞）。
 
-        qpos 始终来自当前物理步。图像来自最近一次渲染步（``last_render_step``）；
-        由于帧降频，图像的物理状态可能与 qpos 相差最多 ``render_every_n`` 步。
-        三路相机之间的图像严格同步（同一次渲染）。
+        返回的 qpos、qvel 和 images 严格来自同一次 mj_step 后的物理状态
+        （ADR-0004）。有渲染器时在渲染步冻结；无渲染器时每步冻结。
         """
         with self._lock:
             images = {name: img.copy() for name, img in self._last_images.items()}
             return SimSnapshot(
-                qpos=self._data.qpos.copy(),
-                qvel=self._data.qvel.copy(),
+                qpos=self._frozen_qpos.copy(),
+                qvel=self._frozen_qvel.copy(),
                 timestamp=time.time(),
                 images=images,
-                step_count=self._step_count,
-                last_render_step=self._last_render_step,
+                step_count=self._frozen_step,
+                last_render_step=self._frozen_step,
             )
 
     def _run(self) -> None:
@@ -143,9 +153,18 @@ class SimThread:
                 self._data.ctrl[:] = self._target_qpos
                 mujoco.mj_step(self._model, self._data)
 
-                if self._renderer is not None and self._renderer.should_render(self._step_count):
-                    self._last_images = self._renderer.render_all(self._data, self._step_count)
-                    self._last_render_step = self._step_count
+                if self._renderer is not None:
+                    if self._renderer.should_render(self._step_count):
+                        self._last_images = self._renderer.render_all(
+                            self._data, self._step_count
+                        )
+                        self._frozen_qpos = self._data.qpos.copy()
+                        self._frozen_qvel = self._data.qvel.copy()
+                        self._frozen_step = self._step_count
+                else:
+                    self._frozen_qpos = self._data.qpos.copy()
+                    self._frozen_qvel = self._data.qvel.copy()
+                    self._frozen_step = self._step_count
 
                 self._step_count += 1
 
