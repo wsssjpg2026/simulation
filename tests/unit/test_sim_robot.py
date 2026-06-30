@@ -113,3 +113,82 @@ class TestSendAction:
             if abs(result[key] - obs_before[key]) > 0.01:
                 changed = True
         assert changed, "关节角度未因非零 ΔT 而变化"
+
+
+class TestSceneConfigLoad:
+    """SimRobot 从场景配置加载（Issue 003）。"""
+
+    @pytest.fixture
+    def scene_config(self):
+        return {
+            "robot": {
+                "mjcf_path": TEST_ARM_XML,
+                "mode": "single",
+                "arms": {
+                    "single": {
+                        "ee_body": "hand",
+                        "joints": ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"],
+                    },
+                },
+            },
+            "scene": {},
+        }
+
+    def test_connect_with_scene_config(self, scene_config):
+        robot = SimRobot(scene_config=scene_config)
+        robot.connect()
+        assert robot.is_connected
+        obs = robot.get_observation()
+        assert len(obs) == 6
+        robot.disconnect()
+
+    def test_observation_keys_reflect_scene_config(self, scene_config):
+        robot = SimRobot(scene_config=scene_config)
+        robot.connect()
+        obs = robot.get_observation()
+        assert "joint1.pos" in obs
+        assert "joint6.pos" in obs
+        robot.disconnect()
+
+    def test_auto_detects_joints_from_model(self):
+        """不指定 joints 时，从场景元数据自动提取。"""
+        cfg = {
+            "robot": {
+                "mjcf_path": TEST_ARM_XML,
+                "mode": "single",
+                "arms": {"single": {"ee_body": "hand"}},
+            },
+            "scene": {},
+        }
+        robot = SimRobot(scene_config=cfg)
+        robot.connect()
+        obs = robot.get_observation()
+        assert len(obs) == 6
+        robot.disconnect()
+
+    def test_mjcf_path_or_scene_config_required(self):
+        with pytest.raises(ValueError, match="必须提供"):
+            SimRobot()
+
+    def test_dual_arm_scene_config_loads(self):
+        cfg = {
+            "robot": {
+                "mjcf_path": TEST_ARM_XML,
+                "mode": "dual",
+                "dual_arm_layout": {
+                    "left": {"pos": [-0.3, 0.3, 0.0]},
+                    "right": {"pos": [-0.3, -0.3, 0.0]},
+                },
+                "arms": {
+                    "left": {"ee_body": "hand"},
+                    "right": {"ee_body": "hand"},
+                },
+            },
+            "scene": {},
+        }
+        robot = SimRobot(scene_config=cfg)
+        robot.connect()
+        obs = robot.get_observation()
+        assert "joint1_l.pos" in obs
+        robot.disconnect()
+

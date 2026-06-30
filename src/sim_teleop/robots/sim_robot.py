@@ -18,6 +18,7 @@ import numpy as np
 from sim_teleop.ik.base import IKSolver
 from sim_teleop.ik.dls import DLSIKSolver
 from sim_teleop.math.transforms import compute_result, pose_to_matrix, quat_to_matrix
+from sim_teleop.scene.builder import SceneBuilder
 from sim_teleop.sim.sim_thread import SimThread
 
 logger = logging.getLogger(__name__)
@@ -28,35 +29,48 @@ class SimRobot:
 
     实现 LeRobot Robot 接口。模型在 connect() 中加载。
 
+    两种加载方式（二选一）：
+
+    1. **场景配置（推荐）**：传入 ``scene_config``（dict 或 YAML 路径），
+       SimRobot 通过 SceneBuilder 自动构建双臂/单臂场景（Issue 003）。
+    2. **直连 MJCF**：传入 ``mjcf_path`` 直接加载（向后兼容，用于 tracer bullet）。
+
     Args:
-        mjcf_path: MJCF 模型文件路径
-        joint_names: 关节名称列表（顺序 = qpos 顺序；None 时从模型自动检测）
+        mjcf_path: MJCF 模型文件路径（直连模式；与 scene_config 二选一）
+        joint_names: 关节名称列表（顺序 = qpos 顺序；None 时自动检测）
         site_name: TCP site 名称
         ik_solver: IK 求解器（None 时在 connect() 中自动创建 DLSIKSolver）
         scale: 运动缩放因子（ADR-0002 中的 s）
         r_adjust_rpy: 坐标系对齐旋转 [roll, pitch, yaw]（rad）
         sim_freq: 仿真线程频率（Hz）
+        scene_config: 场景配置（dict 或 YAML 文件路径）。提供时优先使用
+                      SceneBuilder 构建（含双臂合并、TCP site、actuator 注入）。
     """
 
     name = "sim_robot"
 
     def __init__(
         self,
-        mjcf_path: str | Path,
+        mjcf_path: str | Path | None = None,
         joint_names: list[str] | None = None,
         site_name: str = "tcp",
         ik_solver: IKSolver | None = None,
         scale: float = 1.0,
         r_adjust_rpy: tuple[float, float, float] = (0.0, 0.0, 0.0),
         sim_freq: float = 500.0,
+        scene_config: dict | str | Path | None = None,
     ):
-        self._mjcf_path = str(mjcf_path)
+        if mjcf_path is None and scene_config is None:
+            raise ValueError("必须提供 mjcf_path 或 scene_config 之一")
+
+        self._mjcf_path = str(mjcf_path) if mjcf_path else None
         self._joint_names = joint_names
         self._site_name = site_name
         self._ik_solver_arg = ik_solver
         self._scale = scale
         self._r_adjust_rpy = np.array(r_adjust_rpy)
         self._sim_freq = sim_freq
+        self._scene_config = scene_config
 
         self._model: mujoco.MjModel | None = None
         self._site_id: int | None = None
@@ -86,7 +100,11 @@ class SimRobot:
         return True
 
     def connect(self, calibrate: bool = True) -> None:
-        self._model = mujoco.MjModel.from_xml_path(self._mjcf_path)
+        if self._scene_config is not None:
+            self._model = self._build_from_scene_config()
+        else:
+            self._model = mujoco.MjModel.from_xml_path(self._mjcf_path)
+
         self._site_id = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_SITE, self._site_name)
         self._r_adjust = pose_to_matrix(np.zeros(3), self._r_adjust_rpy)
 
@@ -121,6 +139,32 @@ class SimRobot:
             self._sim_thread = None
         self._connected = False
         logger.info("SimRobot disconnected.")
+
+    def _build_from_scene_config(self) -> mujoco.MjModel:
+        """通过 SceneBuilder 从场景配置构建 MuJoCo 模型。
+
+        自动提取第一臂的 TCP site 名和关节名（单臂 SimRobot 用）。
+        """
+        if isinstance(self._scene_config, (str, Path)):
+            builder = SceneBuilder.from_yaml(self._scene_config)
+        else:
+            builder = SceneBuilder(self._scene_config)
+
+        model, meta = builder.build()
+
+        # 提取第一臂的元数据
+        first_side = next(iter(meta.tcp_sites.keys()))
+        self._site_name = meta.tcp_sites[first_side]
+        if self._joint_names is None:
+            self._joint_names = meta.joint_names.get(first_side)
+
+        logger.info(
+            "SimRobot scene built via SceneBuilder: side='%s', tcp='%s', joints=%s",
+            first_side,
+            self._site_name,
+            self._joint_names,
+        )
+        return model
 
     def get_observation(self) -> dict[str, float]:
         """返回当前关节状态（原子快照）。"""
