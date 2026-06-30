@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(timeout *)",
+      "Skill(grilling)",
+      "Skill(domain-modeling)"
+    ]
+  },
+  "$version": 4
+}
