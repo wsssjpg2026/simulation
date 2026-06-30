@@ -1,9 +1,10 @@
 """声明式场景物体定义。
 
-用户通过 YAML 声明任务物体（box/sphere/cylinder + 位置 + 颜色 + 摩擦），
+用户通过 YAML 声明任务物体（box/sphere/cylinder/mesh + 位置 + 颜色 + 摩擦），
 框架程序化生成 MJCF，无需手写 XML。
 
-配合 SceneBuilder 使用：SceneBuilder 读取 YAML → SceneConfig → to_xml() → 合入场景。
+配合 SceneBuilder 使用：SceneBuilder 读取 YAML → SceneConfig
+→ to_xml() / to_asset_xml() → 合入场景。
 """
 
 from __future__ import annotations
@@ -20,12 +21,14 @@ class SceneObject:
     """单个任务物体的声明式定义。
 
     Attributes:
-        name: 物体名称（同时也是 MJCF body name）
-        type: 几何类型（box / sphere / cylinder）
-        size: 尺寸参数（box=[hx,hy,hz], sphere=[r], cylinder=[r,hh]）
+        name: 物体名称（同时也是 MJCF body name 和 mesh asset name）
+        type: 几何类型（box / sphere / cylinder / mesh）
+        size: 尺寸参数（box=[hx,hy,hz], sphere=[r], cylinder=[r,hh]）；mesh 时忽略
         pos: 世界坐标位置 [x, y, z]（米）
         color: RGBA 颜色，范围 [0, 1]
         friction: MuJoCo friction 参数 [sliding, torsional, rolling]；None 表示用默认
+        mesh_path: mesh 文件路径（仅 type=mesh 时需要）
+        scale: mesh 缩放 [sx, sy, sz]（仅 type=mesh 时使用）
     """
 
     name: str
@@ -34,35 +37,52 @@ class SceneObject:
     pos: list[float]
     color: list[float] = field(default_factory=lambda: [0.5, 0.5, 0.5, 1.0])
     friction: list[float] | None = None
+    mesh_path: str | None = None
+    scale: list[float] = field(default_factory=lambda: [1.0, 1.0, 1.0])
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> SceneObject:
         return cls(
             name=d["name"],
             type=d["type"],
-            size=list(d["size"]),
+            size=list(d.get("size", [])),
             pos=list(d["pos"]),
             color=list(d.get("color", [0.5, 0.5, 0.5, 1.0])),
             friction=list(d["friction"]) if "friction" in d else None,
+            mesh_path=d.get("mesh_path"),
+            scale=list(d.get("scale", [1.0, 1.0, 1.0])),
         )
 
     def to_xml(self) -> str:
         """生成该物体的 MJCF body+geom XML 片段。"""
-        size_str = " ".join(str(s) for s in self.size)
         pos_str = " ".join(str(p) for p in self.pos)
         color_str = " ".join(str(c) for c in self.color)
-        parts = [
-            f'      <body name="{self.name}" pos="{pos_str}">',
-            f'        <geom type="{self.type}" size="{size_str}" rgba="{color_str}"',
-        ]
+
+        if self.type == "mesh":
+            geom_line = f'        <geom type="mesh" mesh="{self.name}" rgba="{color_str}"'
+        else:
+            size_str = " ".join(str(s) for s in self.size)
+            geom_line = f'        <geom type="{self.type}" size="{size_str}" rgba="{color_str}"'
+
         if self.friction is not None:
             fric_str = " ".join(str(f) for f in self.friction)
-            parts.append(f'          friction="{fric_str}"')
-        parts.append("        />")
-        parts.append("      </body>")
+            geom_line += f' friction="{fric_str}"'
+
+        parts = [
+            f'      <body name="{self.name}" pos="{pos_str}">',
+            geom_line + " />",
+            "      </body>",
+        ]
         xml = "\n".join(parts)
         logger.debug("SceneObject '%s' XML generated", self.name)
         return xml
+
+    def to_asset_xml(self) -> str:
+        """生成该物体的 MJCF mesh asset 声明（仅 type=mesh 时非空）。"""
+        if self.type != "mesh" or self.mesh_path is None:
+            return ""
+        scale_str = " ".join(str(s) for s in self.scale)
+        return f'    <mesh name="{self.name}" file="{self.mesh_path}" scale="{scale_str}"/>'
 
 
 @dataclass
@@ -117,3 +137,8 @@ class SceneConfig:
         for obj in self.objects:
             parts.append(obj.to_xml())
         return "\n".join(parts)
+
+    def to_asset_xml(self) -> str:
+        """生成所有 mesh 物体的 asset 声明（无 mesh 时返回空字符串）。"""
+        parts = [obj.to_asset_xml() for obj in self.objects if obj.type == "mesh"]
+        return "\n".join(p for p in parts if p)

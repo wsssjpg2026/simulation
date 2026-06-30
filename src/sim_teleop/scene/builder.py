@@ -183,6 +183,15 @@ class SceneBuilder:
         if scene_xml.strip():
             self._append_xml_bodies(worldbody, scene_xml)
 
+        # Mesh asset 声明
+        asset_xml = self._scene_cfg.to_asset_xml()
+        if asset_xml.strip():
+            asset_el = root.find("asset")
+            if asset_el is None:
+                asset_el = ET.SubElement(root, "asset")
+            for child in ET.fromstring(f"<wrapper>{asset_xml}</wrapper>"):
+                asset_el.append(child)
+
         result = ET.tostring(root, encoding="unicode")
         logger.debug("Environment injected into scene XML")
         return result

@@ -84,6 +84,67 @@ class TestSceneObject:
         assert "friction" in xml
 
 
+class TestMeshObject:
+    def test_from_dict_mesh(self):
+        d = {
+            "name": "gear",
+            "type": "mesh",
+            "mesh_path": "assets/meshes/gear.stl",
+            "pos": [0.3, 0.0, 0.8],
+            "scale": [0.5, 0.5, 0.5],
+        }
+        obj = SceneObject.from_dict(d)
+        assert obj.type == "mesh"
+        assert obj.mesh_path == "assets/meshes/gear.stl"
+        assert obj.scale == [0.5, 0.5, 0.5]
+
+    def test_from_dict_mesh_no_scale(self):
+        d = {
+            "name": "bracket",
+            "type": "mesh",
+            "mesh_path": "assets/bracket.obj",
+            "pos": [0, 0, 0.5],
+        }
+        obj = SceneObject.from_dict(d)
+        assert obj.mesh_path == "assets/bracket.obj"
+        assert obj.scale == [1.0, 1.0, 1.0]
+
+    def test_to_xml_mesh(self):
+        obj = SceneObject(
+            name="gear",
+            type="mesh",
+            size=[],
+            pos=[0.3, 0.0, 0.8],
+            mesh_path="assets/gear.stl",
+        )
+        xml = obj.to_xml()
+        assert 'type="mesh"' in xml
+        assert 'mesh="gear"' in xml
+
+    def test_to_asset_xml_mesh(self):
+        obj = SceneObject(
+            name="gear",
+            type="mesh",
+            size=[],
+            pos=[0.3, 0.0, 0.8],
+            mesh_path="assets/gear.stl",
+            scale=[0.5, 0.5, 0.5],
+        )
+        xml = obj.to_asset_xml()
+        assert "<mesh" in xml
+        assert 'file="assets/gear.stl"' in xml
+        assert 'scale="0.5 0.5 0.5"' in xml
+
+    def test_to_asset_xml_non_mesh_is_empty(self):
+        obj = SceneObject(
+            name="cube",
+            type="box",
+            size=[0.04, 0.04, 0.04],
+            pos=[0, 0, 0.8],
+        )
+        assert obj.to_asset_xml() == ""
+
+
 class TestTableConfig:
     def test_defaults(self):
         t = TableConfig()
@@ -139,3 +200,29 @@ class TestSceneConfig:
         xml = cfg.to_xml()
         assert "table" in xml
         assert "cube" in xml
+
+    def test_to_asset_xml_mixed(self):
+        cfg = SceneConfig(
+            table=TableConfig(enabled=False),
+            objects=[
+                SceneObject(name="cube", type="box", size=[0.04, 0.04, 0.04], pos=[0, 0, 0.8]),
+                SceneObject(
+                    name="gear",
+                    type="mesh",
+                    size=[],
+                    pos=[0.3, 0.0, 0.8],
+                    mesh_path="assets/gear.stl",
+                ),
+            ],
+        )
+        xml = cfg.to_asset_xml()
+        assert "<mesh" in xml
+        assert 'file="assets/gear.stl"' in xml
+
+    def test_to_asset_xml_no_meshes_is_empty(self):
+        cfg = SceneConfig(
+            objects=[
+                SceneObject(name="cube", type="box", size=[0.04, 0.04, 0.04], pos=[0, 0, 0.8]),
+            ],
+        )
+        assert cfg.to_asset_xml() == ""
