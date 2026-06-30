@@ -129,7 +129,7 @@ class TestWristCameraInjection:
 
 
 class TestFixedCameraInjection:
-    def test_camera_is_child_of_worldbody(self):
+    def test_fixed_camera_in_worldbody(self):
         wb = _make_worldbody_with_arm()
         cam = CameraConfig(
             name="external",
@@ -144,19 +144,6 @@ class TestFixedCameraInjection:
         assert cam_els[0].get("name") == "external"
         assert cam_els[0].get("pos") == "0.5 0.0 1.5"
 
-    def test_fixed_camera_resolution(self):
-        wb = _make_worldbody_with_arm()
-        cam = CameraConfig(
-            name="ext",
-            mount_type="fixed",
-            width=1280,
-            height=720,
-        )
-        inject_cameras(wb, [cam])
-
-        cam_el = wb.find("camera")
-        assert cam_el.get("resolution") == "1280 720"
-
 
 class TestMissingMountBody:
     def test_missing_body_logs_and_skips(self):
@@ -167,6 +154,30 @@ class TestMissingMountBody:
         assert wb.findall("camera") == []
         for body in wb.iter("body"):
             assert body.findall("camera") == []
+
+
+class TestCustomMountType:
+    def test_custom_mounts_to_worldbody(self):
+        wb = _make_worldbody_with_arm()
+        cam = CameraConfig(name="custom_cam", mount_type="custom", pos=[0.3, 0.0, 1.0])
+        inject_cameras(wb, [cam])
+
+        cam_els = wb.findall("camera")
+        assert len(cam_els) == 1
+        assert cam_els[0].get("name") == "custom_cam"
+
+    def test_custom_camera_in_compiled_model(self):
+        tree = ET.parse(TEST_ARM)
+        root = tree.getroot()
+        wb = root.find("worldbody")
+
+        cam = CameraConfig(name="custom_cam", mount_type="custom", pos=[0.5, 0.0, 1.0])
+        inject_cameras(wb, [cam])
+
+        xml_str = ET.tostring(root, encoding="unicode")
+        model = mujoco.MjModel.from_xml_string(xml_str)
+        cam_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "custom_cam")
+        assert cam_id >= 0
 
 
 class TestCompiledModel:

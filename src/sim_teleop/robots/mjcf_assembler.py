@@ -16,6 +16,10 @@ import logging
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from sim_teleop.cameras.injector import CameraConfig
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +51,7 @@ class AssemblyMetadata:
     tcp_sites: dict[str, str] = field(default_factory=dict)
     joint_names: dict[str, list[str]] = field(default_factory=dict)
     gripper_joints: dict[str, str | None] = field(default_factory=dict)
-    camera_configs: list = field(default_factory=list)
+    camera_configs: list[CameraConfig] = field(default_factory=list)
 
 
 class MjcfAssembler:

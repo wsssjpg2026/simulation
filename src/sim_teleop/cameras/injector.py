@@ -6,6 +6,7 @@
 mount_type 行为：
 - ``wrist``：相机挂载到指定 body 的局部坐标系（作为 body 子元素），跟随运动
 - ``fixed``：相机挂载到 worldbody（世界坐标系固定位置），不跟随任何 body
+- ``custom``：与 ``fixed`` 相同（挂载到 worldbody）；预留未来自定义挂载逻辑
 
 配合 SceneBuilder 使用：SceneBuilder 在 ``_inject_environment`` 阶段调用
 ``inject_cameras`` 将相机元素注入 XML 树。
@@ -27,7 +28,7 @@ class CameraConfig:
 
     Attributes:
         name: 相机名称（同时也是 MJCF camera name 和 observation key）
-        mount_type: 挂载类型 — ``"wrist"`` 或 ``"fixed"``
+        mount_type: 挂载类型 — ``"wrist"``、``"fixed"`` 或 ``"custom"``
         mount_body: wrist 模式下挂载到的 body 名称（必须存在于场景中）
         pos: 相机位置。wrist 模式为 body 局部坐标；fixed 模式为世界坐标
         quat: 相机朝向四元数 [w, x, y, z]
@@ -78,7 +79,7 @@ def inject_cameras(worldbody: ET.Element, cameras: list[CameraConfig]) -> None:
     for cam in cameras:
         if cam.mount_type == "wrist":
             _inject_wrist_camera(worldbody, cam)
-        elif cam.mount_type == "fixed":
+        elif cam.mount_type in ("fixed", "custom"):
             _inject_fixed_camera(worldbody, cam)
         else:
             logger.warning(
@@ -95,7 +96,6 @@ def _make_camera_element(cam: CameraConfig) -> ET.Element:
     el.set("pos", " ".join(str(v) for v in cam.pos))
     el.set("quat", " ".join(str(v) for v in cam.quat))
     el.set("mode", "fixed")
-    el.set("resolution", f"{cam.width} {cam.height}")
     return el
 
 

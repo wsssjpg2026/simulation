@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import mujoco
 import numpy as np
@@ -21,6 +22,9 @@ from sim_teleop.math.transforms import compute_result, pose_to_matrix, quat_to_m
 from sim_teleop.scene.builder import SceneBuilder
 from sim_teleop.sim.renderer import CameraRenderer
 from sim_teleop.sim.sim_thread import SimThread
+
+if TYPE_CHECKING:
+    from sim_teleop.cameras.injector import CameraConfig
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +64,7 @@ class SimRobot:
         r_adjust_rpy: tuple[float, float, float] = (0.0, 0.0, 0.0),
         sim_freq: float = 500.0,
         scene_config: dict | str | Path | None = None,
-        camera_configs: list | None = None,
+        camera_configs: list[CameraConfig] | None = None,
     ):
         if mjcf_path is None and scene_config is None:
             raise ValueError("必须提供 mjcf_path 或 scene_config 之一")

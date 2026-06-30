@@ -5,12 +5,15 @@
 """
 
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import mujoco
 import numpy as np
 import pytest
 
+from sim_teleop.cameras.injector import CameraConfig, inject_cameras
+from sim_teleop.sim.renderer import CameraRenderer
 from sim_teleop.sim.sim_thread import SimThread
 
 TEST_ARM_XML = str(Path(__file__).parent.parent / "assets" / "test_arm_6dof.xml")
@@ -92,11 +95,6 @@ class TestTargetResponse:
 
 # ── 相机同步渲染测试 (Issue 004) ──────────────────────────────────────
 
-import xml.etree.ElementTree as ET  # noqa: E402
-
-from sim_teleop.cameras.injector import CameraConfig, inject_cameras  # noqa: E402
-from sim_teleop.sim.renderer import CameraRenderer  # noqa: E402
-
 
 def _make_model_with_cameras(
     cameras: list[CameraConfig],
@@ -161,18 +159,22 @@ class TestSnapshotWithCameras:
 
 @pytest.mark.integration
 class TestTimeSynchronization:
-    def test_qpos_and_images_from_same_step(self, sim_with_cameras):
-        """关节角度和图像来自同一次 mj_step 后的状态。
+    def test_image_age_within_render_interval(self, sim_with_cameras):
+        """图像年龄（step_count - last_render_step）受限于渲染间隔。
 
-        原子快照保证：get_snapshot() 返回的 qpos 和 images
-        是在同一个锁保护范围内获取的。
+        sim_freq=500, fps=30 → render_every_n = round(500/30) = 17。
+        图像与 qpos 的物理状态最多差 17 步（34ms）。
         """
         time.sleep(0.1)
         snap = sim_with_cameras.get_snapshot()
-        # 核心断言：快照同时包含 qpos 和 images，且 step_count 一致
-        assert snap.qpos is not None
-        assert len(snap.images) > 0
         assert snap.step_count > 0
+        assert snap.last_render_step > 0
+
+        max_render_every_n = max(1, round(500.0 / 30.0))
+        age = snap.step_count - snap.last_render_step
+        assert age <= max_render_every_n, (
+            f"图像年龄 {age} 步超出渲染间隔 {max_render_every_n}"
+        )
 
     def test_image_changes_with_arm_position(self, sim_with_cameras):
         """移动机械臂后，腕部相机图像发生变化（证明图像反映当前状态）。"""
