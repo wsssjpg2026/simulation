@@ -52,7 +52,6 @@ class SceneBuilder:
     DEFAULT_GRAVITY = [0.0, 0.0, -9.81]
 
     def __init__(self, config: dict[str, Any]):
-        self._config = config
         self._robot_cfg = config.get("robot", {})
         self._scene_cfg = SceneConfig.from_dict(config.get("scene", {}))
 

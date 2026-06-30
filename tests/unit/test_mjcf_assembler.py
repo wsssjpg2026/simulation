@@ -263,26 +263,11 @@ class TestAssetPreservation:
         assert 'file="link.stl"' in xml
 
 
-class TestDoubleSuffixProtection:
-    """用户提供已带后缀的 ee_body 时不应重复加后缀。"""
+class TestPerArmEeBodyAndSuffixGuard:
+    """per-arm ee_body dict 支持 + 已带后缀的 ee_body 不重复加后缀。"""
 
-    def test_ee_body_already_suffixed_not_doubled(self, assembler, dual_placements):
-        """ee_body='hand' + suffix='_l' → 查找 'hand_l'，不是 'hand_l_l'。"""
-        ee_body_map = {"left": "hand", "right": "hand"}
-        xml, meta = assembler.build_dual_arm(
-            placements=dual_placements,
-            ee_body=ee_body_map,
-        )
-        model = mujoco.MjModel.from_xml_string(xml)
-        left_tcp = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, meta.tcp_sites["left"])
-        assert left_tcp >= 0
-
-
-class TestPerArmEeBody:
-    """per-arm ee_body dict 支持。"""
-
-    def test_different_ee_bodies_per_arm(self, assembler, dual_placements):
-        """左右臂可以有不同的 ee_body 名称。"""
+    def test_per_arm_ee_body_dict(self, assembler, dual_placements):
+        """per-arm dict 模式下两臂 TCP site 均正确创建。"""
         ee_body_map = {"left": "hand", "right": "hand"}
         xml, meta = assembler.build_dual_arm(
             placements=dual_placements,
@@ -295,3 +280,24 @@ class TestPerArmEeBody:
         assert mujoco.mj_name2id(
             model, mujoco.mjtObj.mjOBJ_SITE, meta.tcp_sites["right"]
         ) >= 0
+
+    def test_already_suffixed_ee_body_not_doubled(self, assembler, dual_placements):
+        """传入已带后缀的 ee_body（如 'hand_l'）时，不变成 'hand_l_l'。
+
+        _apply_suffix('hand_l', '_l') 应返回 'hand_l'，而非 'hand_l_l'。
+        若 guard 失效，TCP site 会创建在 'hand_l_l'（不存在）上，导致 WARNING。
+        """
+        ee_body_map = {"left": "hand_l", "right": "hand_r"}
+        xml, meta = assembler.build_dual_arm(
+            placements=dual_placements,
+            ee_body=ee_body_map,
+        )
+        model = mujoco.MjModel.from_xml_string(xml)
+        left_tcp = mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_SITE, meta.tcp_sites["left"]
+        )
+        right_tcp = mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_SITE, meta.tcp_sites["right"]
+        )
+        assert left_tcp >= 0
+        assert right_tcp >= 0
