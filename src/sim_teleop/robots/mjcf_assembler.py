@@ -41,11 +41,13 @@ class AssemblyMetadata:
         tcp_sites: 各臂 TCP site 名称，如 {"left": "tcp_l", "right": "tcp_r"}
         joint_names: 各臂关节名列表（已加后缀），如 {"left": ["joint1_l", ...]}
         gripper_joints: 各臂夹爪关节名（已加后缀），如 {"left": "gripper_joint_l"}
+        camera_configs: 相机配置列表（由 SceneBuilder 填充，供渲染层使用）
     """
 
     tcp_sites: dict[str, str] = field(default_factory=dict)
     joint_names: dict[str, list[str]] = field(default_factory=dict)
     gripper_joints: dict[str, str | None] = field(default_factory=dict)
+    camera_configs: list = field(default_factory=list)
 
 
 class MjcfAssembler:

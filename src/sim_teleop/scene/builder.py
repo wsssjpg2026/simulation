@@ -17,6 +17,7 @@ from typing import Any
 
 import mujoco
 
+from sim_teleop.cameras.injector import CameraConfig, inject_cameras
 from sim_teleop.robots.mjcf_assembler import (
     ArmPlacement,
     AssemblyMetadata,
@@ -54,6 +55,8 @@ class SceneBuilder:
     def __init__(self, config: dict[str, Any]):
         self._robot_cfg = config.get("robot", {})
         self._scene_cfg = SceneConfig.from_dict(config.get("scene", {}))
+        cameras_dict = config.get("cameras", {})
+        self._camera_configs = CameraConfig.list_from_dict(cameras_dict) if cameras_dict else []
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> SceneBuilder:
@@ -83,6 +86,8 @@ class SceneBuilder:
 
         final_xml = self._inject_environment(arm_xml)
         model = mujoco.MjModel.from_xml_string(final_xml)
+
+        meta.camera_configs = self._camera_configs
 
         logger.info(
             "Scene built: nbody=%d, njnt=%d, nu=%d, nsite=%d",
@@ -178,6 +183,9 @@ class SceneBuilder:
         scene_xml = self._scene_cfg.to_xml()
         if scene_xml.strip():
             self._append_xml_bodies(worldbody, scene_xml)
+
+        if self._camera_configs:
+            inject_cameras(worldbody, self._camera_configs)
 
         asset_xml = self._scene_cfg.to_asset_xml()
         if asset_xml.strip():

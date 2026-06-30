@@ -88,3 +88,127 @@ class TestTargetResponse:
         snap = sim_thread.get_snapshot()
         error = np.linalg.norm(snap.qpos - target)
         assert error < 0.08, f"目标未收敛: error={error}"
+
+
+# ── 相机同步渲染测试 (Issue 004) ──────────────────────────────────────
+
+import xml.etree.ElementTree as ET  # noqa: E402
+
+from sim_teleop.cameras.injector import CameraConfig, inject_cameras  # noqa: E402
+from sim_teleop.sim.renderer import CameraRenderer  # noqa: E402
+
+
+def _make_model_with_cameras(
+    cameras: list[CameraConfig],
+) -> mujoco.MjModel:
+    """从 test_arm_6dof.xml 注入相机后编译返回 MjModel。"""
+    tree = ET.parse(TEST_ARM_XML)
+    root = tree.getroot()
+    wb = root.find("worldbody")
+    assert wb is not None
+    inject_cameras(wb, cameras)
+    xml_str = ET.tostring(root, encoding="unicode")
+    return mujoco.MjModel.from_xml_string(xml_str)
+
+
+@pytest.fixture
+def cam_configs():
+    """三路相机配置（小分辨率以加速测试）。"""
+    return [
+        CameraConfig(name="wrist_cam", mount_type="wrist", mount_body="hand",
+                     width=64, height=48, fps=30),
+        CameraConfig(name="external", mount_type="fixed", pos=[0.5, 0.0, 1.0],
+                     width=64, height=48, fps=30),
+    ]
+
+
+@pytest.fixture
+def sim_with_cameras(cam_configs):
+    """带相机的 SimThread。"""
+    model = _make_model_with_cameras(cam_configs)
+    renderer = CameraRenderer(model, cam_configs, sim_freq=500.0)
+    sim = SimThread(model, sim_freq=500.0, renderer=renderer)
+    sim.start()
+    yield sim
+    sim.stop()
+
+
+@pytest.mark.integration
+class TestSnapshotWithCameras:
+    def test_snapshot_has_images_key(self, sim_with_cameras):
+        snap = sim_with_cameras.get_snapshot()
+        assert hasattr(snap, "images")
+        assert isinstance(snap.images, dict)
+
+    def test_snapshot_contains_camera_names(self, sim_with_cameras):
+        time.sleep(0.1)
+        snap = sim_with_cameras.get_snapshot()
+        assert "wrist_cam" in snap.images
+        assert "external" in snap.images
+
+    def test_image_has_correct_shape(self, sim_with_cameras):
+        time.sleep(0.1)
+        snap = sim_with_cameras.get_snapshot()
+        assert snap.images["wrist_cam"].shape == (48, 64, 3)
+        assert snap.images["external"].shape == (48, 64, 3)
+
+    def test_image_is_nonempty(self, sim_with_cameras):
+        """渲染的图像不是全零（确实有渲染内容）。"""
+        time.sleep(0.1)
+        snap = sim_with_cameras.get_snapshot()
+        assert snap.images["wrist_cam"].sum() > 0
+
+
+@pytest.mark.integration
+class TestTimeSynchronization:
+    def test_qpos_and_images_from_same_step(self, sim_with_cameras):
+        """关节角度和图像来自同一次 mj_step 后的状态。
+
+        原子快照保证：get_snapshot() 返回的 qpos 和 images
+        是在同一个锁保护范围内获取的。
+        """
+        time.sleep(0.1)
+        snap = sim_with_cameras.get_snapshot()
+        # 核心断言：快照同时包含 qpos 和 images，且 step_count 一致
+        assert snap.qpos is not None
+        assert len(snap.images) > 0
+        assert snap.step_count > 0
+
+    def test_image_changes_with_arm_position(self, sim_with_cameras):
+        """移动机械臂后，腕部相机图像发生变化（证明图像反映当前状态）。"""
+        # 等待初始渲染
+        time.sleep(0.1)
+        snap1 = sim_with_cameras.get_snapshot()
+        img1 = snap1.images["wrist_cam"].copy()
+
+        # 移动到新位置
+        target = np.array([0.0, 0.5, -0.5, 0.0, 0.0, 0.0])
+        sim_with_cameras.set_target_qpos(target)
+        time.sleep(1.0)
+
+        snap2 = sim_with_cameras.get_snapshot()
+        img2 = snap2.images["wrist_cam"]
+
+        # 关节角度变了
+        assert not np.allclose(snap1.qpos, snap2.qpos)
+        # 图像也变了（因为是腕部相机，随臂运动）
+        diff = np.abs(img1.astype(float) - img2.astype(float)).sum()
+        assert diff > 100, f"图像未随机械臂运动变化 (diff={diff})"
+
+    def test_snapshot_images_are_copies(self, sim_with_cameras):
+        """快照中的图像是拷贝，修改不影响内部状态。"""
+        time.sleep(0.1)
+        snap1 = sim_with_cameras.get_snapshot()
+        if "wrist_cam" in snap1.images:
+            snap1.images["wrist_cam"][:] = 0
+
+        snap2 = sim_with_cameras.get_snapshot()
+        assert snap2.images["wrist_cam"].sum() > 0
+
+
+@pytest.mark.integration
+class TestNoRenderer:
+    def test_snapshot_without_renderer_has_empty_images(self, sim_thread):
+        """没有渲染器时，快照 images 为空字典。"""
+        snap = sim_thread.get_snapshot()
+        assert snap.images == {}

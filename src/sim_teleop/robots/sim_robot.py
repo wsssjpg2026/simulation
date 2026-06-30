@@ -19,6 +19,7 @@ from sim_teleop.ik.base import IKSolver
 from sim_teleop.ik.dls import DLSIKSolver
 from sim_teleop.math.transforms import compute_result, pose_to_matrix, quat_to_matrix
 from sim_teleop.scene.builder import SceneBuilder
+from sim_teleop.sim.renderer import CameraRenderer
 from sim_teleop.sim.sim_thread import SimThread
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,7 @@ class SimRobot:
         r_adjust_rpy: tuple[float, float, float] = (0.0, 0.0, 0.0),
         sim_freq: float = 500.0,
         scene_config: dict | str | Path | None = None,
+        camera_configs: list | None = None,
     ):
         if mjcf_path is None and scene_config is None:
             raise ValueError("必须提供 mjcf_path 或 scene_config 之一")
@@ -71,6 +73,7 @@ class SimRobot:
         self._r_adjust_rpy = np.array(r_adjust_rpy)
         self._sim_freq = sim_freq
         self._scene_config = scene_config
+        self._camera_configs = camera_configs
 
         self._model: mujoco.MjModel | None = None
         self._site_id: int | None = None
@@ -78,6 +81,8 @@ class SimRobot:
         self._r_adjust: np.ndarray | None = None
         self._ik_solver: IKSolver | None = None
         self._sim_thread: SimThread | None = None
+        self._renderer: CameraRenderer | None = None
+        self._camera_shapes: dict[str, tuple[int, int, int]] = {}
         self._connected = False
         self._T_zero: np.ndarray | None = None
 
@@ -85,7 +90,10 @@ class SimRobot:
 
     @property
     def observation_features(self) -> dict:
-        return {f"{name}.pos": float for name in self._joint_names}
+        features = {f"{name}.pos": float for name in self._joint_names}
+        for cam_name, shape in self._camera_shapes.items():
+            features[cam_name] = shape
+        return features
 
     @property
     def action_features(self) -> dict:
@@ -122,7 +130,15 @@ class SimRobot:
         else:
             self._ik_solver = DLSIKSolver(self._model, site_name=self._site_name)
 
-        self._sim_thread = SimThread(self._model, sim_freq=self._sim_freq)
+        if self._camera_configs:
+            self._renderer = CameraRenderer(
+                self._model, self._camera_configs, sim_freq=self._sim_freq
+            )
+            self._camera_shapes = self._renderer.shapes
+
+        self._sim_thread = SimThread(
+            self._model, sim_freq=self._sim_freq, renderer=self._renderer
+        )
         self._sim_thread.start()
         self._connected = True
         logger.info("SimRobot connected. Model: %s", self._mjcf_path)
@@ -157,6 +173,9 @@ class SimRobot:
         if self._joint_names is None:
             self._joint_names = meta.joint_names.get(first_side)
 
+        if self._camera_configs is None:
+            self._camera_configs = meta.camera_configs
+
         logger.info(
             "SimRobot scene built via SceneBuilder: side='%s', tcp='%s', joints=%s",
             first_side,
@@ -165,14 +184,20 @@ class SimRobot:
         )
         return model
 
-    def get_observation(self) -> dict[str, float]:
-        """返回当前关节状态（原子快照）。"""
+    def get_observation(self) -> dict[str, float | np.ndarray]:
+        """返回当前关节状态和相机图像（原子快照）。
+
+        关节角度和图像严格来自同一次 mj_step 后的状态（ADR-0004）。
+        图像 key 为相机配置名（如 ``left_wrist``、``external``）。
+        """
         if not self._connected or self._sim_thread is None:
             raise RuntimeError("SimRobot not connected")
         snap = self._sim_thread.get_snapshot()
-        obs = {}
+        obs: dict[str, float | np.ndarray] = {}
         for name, adr in zip(self._joint_names, self._qpos_adr):
             obs[f"{name}.pos"] = float(snap.qpos[adr])
+        for cam_name, img in snap.images.items():
+            obs[cam_name] = img
         return obs
 
     def send_action(self, action: dict) -> dict[str, float]:
