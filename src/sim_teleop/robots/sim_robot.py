@@ -50,6 +50,8 @@ class SimRobot:
         sim_freq: 仿真线程频率（Hz）
         scene_config: 场景配置（dict 或 YAML 文件路径）。提供时优先使用
                       SceneBuilder 构建（含双臂合并、TCP site、actuator 注入）。
+        camera_configs: 相机配置列表。提供时 SimRobot 渲染相机并返回图像；
+                       None 时从 scene_config 的 cameras 段自动提取。
     """
 
     name = "sim_robot"
@@ -157,6 +159,9 @@ class SimRobot:
         if self._sim_thread is not None:
             self._sim_thread.stop()
             self._sim_thread = None
+        if self._renderer is not None:
+            self._renderer.close()
+            self._renderer = None
         self._connected = False
         logger.info("SimRobot disconnected.")
 

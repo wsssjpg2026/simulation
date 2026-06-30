@@ -40,7 +40,6 @@ class SimSnapshot:
         timestamp: 快照时间戳
         images: 相机名 → 图像数组（无相机时为空字典）
         step_count: 快照冻结时的 sim 线程步计数
-        last_render_step: 同 step_count（保留字段以兼容外部代码）
     """
 
     qpos: np.ndarray
@@ -48,7 +47,6 @@ class SimSnapshot:
     timestamp: float
     images: dict[str, np.ndarray] = field(default_factory=dict)
     step_count: int = 0
-    last_render_step: int = 0
 
 
 class SimThread:
@@ -140,7 +138,6 @@ class SimThread:
                 timestamp=time.time(),
                 images=images,
                 step_count=self._frozen_step,
-                last_render_step=self._frozen_step,
             )
 
     def _run(self) -> None:

@@ -81,10 +81,6 @@ class CameraRenderer:
         logger.debug("Renderers lazily initialized in sim thread")
 
     @property
-    def camera_names(self) -> list[str]:
-        return list(self._cam_ids.keys())
-
-    @property
     def shapes(self) -> dict[str, tuple[int, int, int]]:
         """各相机图像 shape，如 ``{"left_wrist": (480, 640, 3)}``。"""
         return dict(self._shapes)
@@ -97,31 +93,33 @@ class CameraRenderer:
         return False
 
     def render_all(self, data: mujoco.MjData, step_count: int) -> dict[str, np.ndarray]:
-        """从同一 mjData 状态渲染所有到期相机。
+        """从同一 mjData 状态渲染**所有**相机。
 
-        仅渲染到期的相机；未到期的保留上一帧图像。如果某相机此前从未
-        渲染过且本轮未到期，则该 key 不出现在返回字典中。
+        始终渲染全部相机（非仅到期相机），保证所有图像严格来自同一物理状态。
+        ``should_render`` 控制渲染频率；一旦触发，所有相机一起渲染。
 
         Args:
             data: MuJoCo MjData（调用者保证同一物理状态）
             step_count: sim 线程当前步计数
 
         Returns:
-            相机名 → 图像数组字典（仅包含有图像的相机）
+            相机名 → 图像数组字典
         """
         if not self._initialized:
             self._init_renderers()
 
-        for name, every_n in self._render_every_n.items():
-            if step_count % every_n != 0:
-                continue
+        for name, cfg in self._configs.items():
             renderer = self._renderers[name]
             cam_id = self._cam_ids[name]
             renderer.update_scene(data, cam_id)
             self._last_images[name] = renderer.render()
 
-        return {
-            name: img
-            for name, img in self._last_images.items()
-            if img is not None
-        }
+        return {name: img for name, img in self._last_images.items()}
+
+    def close(self) -> None:
+        """释放渲染器 GL 上下文，允许后续 start() 重新初始化。"""
+        for renderer in self._renderers.values():
+            renderer.close()
+        self._renderers.clear()
+        self._initialized = False
+        logger.debug("CameraRenderer closed, GL contexts released")

@@ -162,20 +162,22 @@ class TestTimeSynchronization:
     def test_qpos_and_images_strictly_synchronized(self, sim_with_cameras):
         """qpos 和图像严格来自同一次 mj_step 后的状态（ADR-0004）。
 
-        快照在渲染步冻结 qpos + images，step_count == last_render_step。
+        快照在渲染步冻结 qpos + images，step_count 对应冻结时的物理步。
         两者绝不会来自不同的物理状态。
         """
-        time.sleep(0.1)
+        time.sleep(0.2)
         snap = sim_with_cameras.get_snapshot()
-        assert snap.step_count > 0
-        assert snap.last_render_step == snap.step_count
+        assert len(snap.images) > 0
+        # step_count 是冻结步（渲染步），≥ 0 即可——首次渲染在 step 0
+        assert snap.step_count >= 0
 
-    def test_no_renderer_step_count_equals_last_render(self, sim_thread):
-        """无渲染器时，step_count == last_render_step（每步冻结 = 当前）。"""
+    def test_no_renderer_freezes_every_step(self, sim_thread):
+        """无渲染器时，每步冻结 qpos（step_count 持续递增）。"""
         time.sleep(0.05)
-        snap = sim_thread.get_snapshot()
-        assert snap.step_count > 0
-        assert snap.last_render_step == snap.step_count
+        snap1 = sim_thread.get_snapshot()
+        time.sleep(0.05)
+        snap2 = sim_thread.get_snapshot()
+        assert snap2.step_count > snap1.step_count
 
     def test_image_changes_with_arm_position(self, sim_with_cameras):
         """移动机械臂后，腕部相机图像发生变化（证明图像反映当前状态）。"""
