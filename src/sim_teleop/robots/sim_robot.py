@@ -152,7 +152,6 @@ class SimRobot:
 
         model, meta = builder.build()
 
-        # 提取第一臂的元数据
         first_side = next(iter(meta.tcp_sites.keys()))
         self._site_name = meta.tcp_sites[first_side]
         if self._joint_names is None:

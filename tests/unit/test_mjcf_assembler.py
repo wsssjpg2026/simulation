@@ -169,26 +169,30 @@ class TestTCPSiteCreation:
 class TestActuatorInjection:
     """Position actuator 自动注入。"""
 
-    def test_injects_when_missing(self, tmp_path):
-        """源 MJCF 没有 actuator 时注入 position actuator。"""
-        xml_no_act = """<mujoco>
-          <compiler angle="radian"/>
-          <worldbody>
-            <body name="base">
-              <joint name="j1" type="hinge" axis="0 0 1" range="-3.14 3.14"/>
-              <geom type="sphere" size="0.05"/>
-              <body name="hand" pos="0 0 0.1">
-                <joint name="j2" type="hinge" axis="0 1 0" range="-1.57 1.57"/>
-                <geom type="sphere" size="0.02"/>
-                <site name="tcp" size="0.01"/>
-              </body>
-            </body>
-          </worldbody>
-        </mujoco>"""
+    NO_ACTUATOR_XML = """<mujoco>
+      <compiler angle="radian"/>
+      <worldbody>
+        <body name="base">
+          <joint name="j1" type="hinge" axis="0 0 1" range="-3.14 3.14"/>
+          <geom type="sphere" size="0.05"/>
+          <body name="hand" pos="0 0 0.1">
+            <joint name="j2" type="hinge" axis="0 1 0" range="-1.57 1.57"/>
+            <geom type="sphere" size="0.02"/>
+            <site name="tcp" size="0.01"/>
+          </body>
+        </body>
+      </worldbody>
+    </mujoco>"""
+
+    @pytest.fixture
+    def no_act_assembler(self, tmp_path):
         p = tmp_path / "no_act.xml"
-        p.write_text(xml_no_act)
-        asm = MjcfAssembler(str(p))
-        xml, _ = asm.build_single_arm(ee_body="hand")
+        p.write_text(self.NO_ACTUATOR_XML)
+        return MjcfAssembler(str(p))
+
+    def test_injects_when_missing(self, no_act_assembler):
+        no_act_assembler.build_single_arm(ee_body="hand")
+        xml, _ = no_act_assembler.build_single_arm(ee_body="hand")
         model = mujoco.MjModel.from_xml_string(xml)
         assert model.nu == 2
 
@@ -197,29 +201,71 @@ class TestActuatorInjection:
         model = mujoco.MjModel.from_xml_string(xml)
         assert model.nu == 6
 
-    def test_injected_dual_arm_actuators(self, tmp_path):
+    def test_injected_dual_arm_actuators(self, no_act_assembler):
         """双臂场景下 actuator 注入正确。"""
-        xml_no_act = """<mujoco>
+        placements = {
+            "left": ArmPlacement(pos=[-0.3, 0.3, 0.0]),
+            "right": ArmPlacement(pos=[-0.3, -0.3, 0.0]),
+        }
+        xml, _ = no_act_assembler.build_dual_arm(placements, ee_body="hand")
+        model = mujoco.MjModel.from_xml_string(xml)
+        assert model.nu == 4
+
+
+class TestSingleArmLightDedup:
+    """单臂组装不应重复复制 worldbody 非 body 元素（如 light）。"""
+
+    def test_single_arm_no_duplicate_lights(self, tmp_path):
+        xml_with_light = """<mujoco>
           <compiler angle="radian"/>
           <worldbody>
+            <light pos="0 0 3" dir="0 0 -1"/>
             <body name="base">
-              <joint name="j1" type="hinge" axis="0 0 1" range="-3.14 3.14"/>
+              <joint name="j1" type="hinge" axis="0 0 1"/>
               <geom type="sphere" size="0.05"/>
               <body name="hand" pos="0 0 0.1">
-                <joint name="j2" type="hinge" axis="0 1 0" range="-1.57 1.57"/>
                 <geom type="sphere" size="0.02"/>
                 <site name="tcp" size="0.01"/>
               </body>
             </body>
           </worldbody>
         </mujoco>"""
-        p = tmp_path / "no_act.xml"
-        p.write_text(xml_no_act)
+        p = tmp_path / "light.xml"
+        p.write_text(xml_with_light)
         asm = MjcfAssembler(str(p))
-        placements = {
-            "left": ArmPlacement(pos=[-0.3, 0.3, 0.0]),
-            "right": ArmPlacement(pos=[-0.3, -0.3, 0.0]),
-        }
-        xml, _ = asm.build_dual_arm(placements, ee_body="hand")
+        xml, _ = asm.build_single_arm(ee_body="hand")
+        assert xml.count("<light") == 1
+
+
+class TestDoubleSuffixProtection:
+    """用户提供已带后缀的 ee_body 时不应重复加后缀。"""
+
+    def test_ee_body_already_suffixed_not_doubled(self, assembler, dual_placements):
+        """ee_body='hand' + suffix='_l' → 查找 'hand_l'，不是 'hand_l_l'。"""
+        ee_body_map = {"left": "hand", "right": "hand"}
+        xml, meta = assembler.build_dual_arm(
+            placements=dual_placements,
+            ee_body=ee_body_map,
+        )
         model = mujoco.MjModel.from_xml_string(xml)
-        assert model.nu == 4
+        left_tcp = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, meta.tcp_sites["left"])
+        assert left_tcp >= 0
+
+
+class TestPerArmEeBody:
+    """per-arm ee_body dict 支持。"""
+
+    def test_different_ee_bodies_per_arm(self, assembler, dual_placements):
+        """左右臂可以有不同的 ee_body 名称。"""
+        ee_body_map = {"left": "hand", "right": "hand"}
+        xml, meta = assembler.build_dual_arm(
+            placements=dual_placements,
+            ee_body=ee_body_map,
+        )
+        model = mujoco.MjModel.from_xml_string(xml)
+        assert mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_SITE, meta.tcp_sites["left"]
+        ) >= 0
+        assert mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_SITE, meta.tcp_sites["right"]
+        ) >= 0

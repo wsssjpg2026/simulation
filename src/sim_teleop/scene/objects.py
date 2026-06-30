@@ -124,10 +124,16 @@ class SceneConfig:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> SceneConfig:
-        return cls(
+        cfg = cls(
             table=TableConfig.from_dict(d.get("table", {})),
             objects=[SceneObject.from_dict(o) for o in d.get("objects", [])],
         )
+        logger.info(
+            "SceneConfig parsed: table=%s, %d objects",
+            cfg.table.enabled,
+            len(cfg.objects),
+        )
+        return cfg
 
     def to_xml(self) -> str:
         """生成场景物体层 XML 片段（桌面 + 所有任务物体）。"""

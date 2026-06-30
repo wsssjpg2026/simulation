@@ -9,6 +9,7 @@ import mujoco
 import numpy as np
 
 from sim_teleop.scene.builder import SceneBuilder
+from sim_teleop.scene.objects import SceneConfig
 
 TEST_ARM = str(Path(__file__).parent.parent / "assets" / "test_arm_6dof.xml")
 
@@ -235,19 +236,19 @@ class TestGripperJointMetadata:
 class TestMeshObjectInScene:
     def test_mesh_object_appears_in_scene_xml(self):
         """mesh 物体在生成的 XML 中正确声明 asset + body+geom。"""
-        cfg = _make_dual_config()
-        cfg["scene"]["objects"].append({
-            "name": "test_gear",
-            "type": "mesh",
-            "mesh_path": "test_gear.stl",
-            "pos": [0.3, 0.0, 0.8],
-            "scale": [0.5, 0.5, 0.5],
+        scene_cfg = SceneConfig.from_dict({
+            "objects": [
+                {
+                    "name": "test_gear",
+                    "type": "mesh",
+                    "mesh_path": "test_gear.stl",
+                    "pos": [0.3, 0.0, 0.8],
+                    "scale": [0.5, 0.5, 0.5],
+                },
+            ],
         })
-        builder = SceneBuilder(cfg)
-        # Build 会尝试编译带 mesh 的 MJCF，文件不存在会失败
-        # 所以这里只验证 SceneConfig 的 XML 生成
-        scene_xml = builder._scene_cfg.to_xml()
-        asset_xml = builder._scene_cfg.to_asset_xml()
+        scene_xml = scene_cfg.to_xml()
+        asset_xml = scene_cfg.to_asset_xml()
         assert 'type="mesh"' in scene_xml
         assert 'mesh="test_gear"' in scene_xml
         assert "<mesh" in asset_xml

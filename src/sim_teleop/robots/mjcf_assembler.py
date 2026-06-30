@@ -63,7 +63,7 @@ class MjcfAssembler:
     def build_dual_arm(
         self,
         placements: dict[str, ArmPlacement],
-        ee_body: str,
+        ee_body: str | dict[str, str],
         suffixes: dict[str, str] | None = None,
         actuator_kp: float = 200.0,
         actuator_kv: float = 5.0,
@@ -72,7 +72,9 @@ class MjcfAssembler:
 
         Args:
             placements: 各臂基座放置，如 {"left": ArmPlacement(...), "right": ...}
-            ee_body: 源 MJCF 中末端 body 名（未加后缀时）
+            ee_body: 源 MJCF 中末端 body 名。可以是统一字符串（所有臂共用），
+                     也可以是 per-arm dict，如 {"left": "link_6_l", "right": "link_6_r"}。
+                     输入的 body 名应是无后缀的源 MJCF 名称；若已含后缀则自动适配。
             suffixes: 各臂后缀，默认 {"left": "_l", "right": "_r"}
             actuator_kp: 注入 actuator 的 P 增益（仅当源 MJCF 缺失时使用）
             actuator_kv: 注入 actuator 的 D 增益
@@ -89,6 +91,9 @@ class MjcfAssembler:
 
         for side, placement in placements.items():
             suffix = suffixes.get(side, f"_{side[0]}")
+            arm_ee = ee_body[side] if isinstance(ee_body, dict) else ee_body
+            ee_name_suffixed = MjcfAssembler._apply_suffix(arm_ee, suffix)
+
             arm_bodies = self._root.findall("./worldbody/body")
             for src_body in arm_bodies:
                 cloned = copy.deepcopy(src_body)
@@ -98,7 +103,6 @@ class MjcfAssembler:
                 new_worldbody.append(cloned)
 
             tcp_name = f"tcp{suffix}"
-            ee_name_suffixed = f"{ee_body}{suffix}"
             self._ensure_tcp_site(new_worldbody, ee_name_suffixed, tcp_name)
             meta.tcp_sites[side] = tcp_name
             meta.joint_names[side] = self._collect_joint_names(new_worldbody, suffix)
@@ -128,7 +132,7 @@ class MjcfAssembler:
             (MJCF XML 字符串, 元数据)
         """
         new_root, new_worldbody = self._new_skeleton("single_arm")
-        for child in self._root.findall("./worldbody/*"):
+        for child in self._root.findall("./worldbody/body"):
             new_worldbody.append(copy.deepcopy(child))
 
         meta = AssemblyMetadata()
@@ -179,6 +183,13 @@ class MjcfAssembler:
                 element.set("name", name + suffix)
         for child in element:
             MjcfAssembler._suffix_names(child, suffix)
+
+    @staticmethod
+    def _apply_suffix(name: str, suffix: str) -> str:
+        """给名称加后缀，若已含该后缀则不再重复添加。"""
+        if name.endswith(suffix):
+            return name
+        return name + suffix
 
     @staticmethod
     def _ensure_tcp_site(worldbody: ET.Element, ee_body_name: str, tcp_name: str) -> None:

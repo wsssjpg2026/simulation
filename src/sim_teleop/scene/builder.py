@@ -49,7 +49,6 @@ class SceneBuilder:
           objects: [...]
     """
 
-    DEFAULT_TIMESTEP = 0.002
     DEFAULT_GRAVITY = [0.0, 0.0, -9.81]
 
     def __init__(self, config: dict[str, Any]):
@@ -109,8 +108,9 @@ class SceneBuilder:
                 quat=list(p.get("quat", [1.0, 0.0, 0.0, 0.0])),
             )
 
-        # 用第一个臂的 ee_body（假设双臂相同结构）
-        ee_body = list(arms_cfg.values())[0]["ee_body"] if arms_cfg else "hand"
+        ee_body = {
+            side: cfg.get("ee_body", "hand") for side, cfg in arms_cfg.items()
+        } if arms_cfg else "hand"
 
         return assembler.build_dual_arm(
             placements=placements,
@@ -123,7 +123,7 @@ class SceneBuilder:
         arms_cfg = self._robot_cfg.get("arms", {})
         act_defaults = self._robot_cfg.get("actuator_defaults", {})
 
-        ee_body = list(arms_cfg.values())[0]["ee_body"] if arms_cfg else "hand"
+        ee_body = list(arms_cfg.values())[0].get("ee_body", "hand") if arms_cfg else "hand"
 
         return assembler.build_single_arm(
             ee_body=ee_body,
@@ -164,26 +164,22 @@ class SceneBuilder:
         # 覆盖 option 中的 gravity（源 MJCF 可能为 0）
         self._set_option(root)
 
-        # 基础环境：地面
         ground = ET.SubElement(worldbody, "geom")
         ground.set("name", "ground")
         ground.set("type", "plane")
         ground.set("size", "2 2 0.001")
         ground.set("rgba", "0.3 0.4 0.3 1")
 
-        # 基础环境：灯光（若不存在）
         has_light = any(child.tag == "light" for child in worldbody)
         if not has_light:
             light = ET.SubElement(worldbody, "light")
             light.set("pos", "0 0 3")
             light.set("dir", "0 0 -1")
 
-        # 任务物体层：桌面 + 物体
         scene_xml = self._scene_cfg.to_xml()
         if scene_xml.strip():
             self._append_xml_bodies(worldbody, scene_xml)
 
-        # Mesh asset 声明
         asset_xml = self._scene_cfg.to_asset_xml()
         if asset_xml.strip():
             asset_el = root.find("asset")
