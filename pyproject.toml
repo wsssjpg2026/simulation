@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "sim-teleop"
+version = "0.1.0"
+description = "Simulation teleoperation and data collection framework for LeRobot"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+dependencies = [
+    "numpy",
+    "scipy",
+    "pyyaml",
+    "mujoco>=3.0",
+    "lerobot",
+]
+
+[project.optional-dependencies]
+ros = [
+    # rospy 来自系统 ROS (通过 PYTHONPATH), rospkg 需要 pip 安装
+    "rospkg",
+]
+sdk = [
+    # pika_sdk (后续添加, 需要手动安装 pysurvive)
+    # "pysurvive",
+]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov",
+    "pytest-timeout",
+]
+
+[project.scripts]
+sim-teleop-record = "sim_teleop.cli:record"
+sim-teleop-teleoperate = "sim_teleop.cli:teleoperate"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+    "-v",
+    "--tb=short",
+    "--strict-markers",
+]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "integration: marks integration tests",
+    "requires_ros: marks tests that need a running ROS master",
+    "requires_hardware: marks tests that need physical devices",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]

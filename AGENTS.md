@@ -5,3 +5,5 @@
 3. mujoco 环境安装在conda环境mujoco中 mujoco具体参考. https://github.com/google-deepmind/mujoco 
 4. lerobot环境也安装在conda环境mujoco中 具体参考 https://github.com/huggingface/lerobot 
 5. pika sense的位姿数据通过rostopic发送,具体参考 ~/pika_ros$ roslaunch pika_locator get_code.launch
+6. 项目使用 TDD 开发, 测试在 tests/ 目录下, 运行: conda activate mujoco && pytest tests/
+7. rospy 在 conda mujoco 环境中可用, 需先 pip install rospkg

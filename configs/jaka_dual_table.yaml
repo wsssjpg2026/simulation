@@ -1,0 +1,140 @@
+# JAKA ZU12 双臂 + 桌面场景配置
+#
+# 这是 sim_teleop 的参考配置模板。
+# 接入新机械臂时复制此文件，修改 joints / ee_body / gripper_joint 等参数。
+#
+# 使用方式:
+#   sim-teleop-record --robot.scene_path=configs/jaka_dual_table.yaml ...
+
+# ── 机械臂配置 ──────────────────────────────────────────────────
+robot:
+  # 单臂 MJCF 路径（框架自动生成双臂场景）
+  mjcf_path: "assets/jaka_zu12/robot.xml"
+
+  # 双臂布局：左右臂在世界坐标系中的基座位置和朝向
+  dual_arm_layout:
+    left:
+      pos: [-0.3, 0.3, 0.0]       # 基座世界坐标 (米)
+      quat: [1.0, 0.0, 0.0, 0.0]  # 朝向 (四元数 wxyz)
+    right:
+      pos: [-0.3, -0.3, 0.0]
+      quat: [1.0, 0.0, 0.0, 0.0]
+
+  arms:
+    left:
+      joints: ["joint_1_l", "joint_2_l", "joint_3_l", "joint_4_l", "joint_5_l", "joint_6_l"]
+      ee_body: "link_6_l"             # 末端 link body 名（框架在此自动创建 TCP site）
+      gripper_joint: "gripper_joint_l"
+      gripper_range: [0.0, 0.098]     # Pika 夹爪 distance (米) → MuJoCo ctrlrange 映射
+      motion_scale: 1.0               # 运动缩放因子 (1.0 = 1:1)
+      r_adjust: null                  # Pika→EE 坐标系对齐旋转 (null=自动推断 z 朝前)
+
+    right:
+      joints: ["joint_1_r", "joint_2_r", "joint_3_r", "joint_4_r", "joint_5_r", "joint_6_r"]
+      ee_body: "link_6_r"
+      gripper_joint: "gripper_joint_r"
+      gripper_range: [0.0, 0.098]
+      motion_scale: 1.0
+      r_adjust: null
+
+  # 非遥操关节保持策略（人形机器人用，双臂场景留空）
+  extra_joints:
+    hold_default: false
+
+  # ── IK 求解器 ──────────────────────────────────────────────
+  ik_solver:
+    type: "dls"                    # dls | minimize
+    damping: 0.05                  # DLS 阻尼系数
+    max_iters: 10                  # 最大迭代次数
+    tolerance: 1.0e-4              # 收敛容差 (弧度)
+
+  # ── 仿真参数 ──────────────────────────────────────────────
+  sim_freq: 500                   # 物理仿真步进频率 (Hz)
+  control_fps: 30                 # 控制循环帧率 (Hz)
+
+  # ── Actuator 默认参数 ─────────────────────────────────────
+  actuator_defaults:
+    kp: 200                        # 位置控制 P 增益
+    kv: 5                          # 位置控制 D 增益
+
+  # ── 重置策略 ──────────────────────────────────────────────
+  reset:
+    type: "smooth_home"            # smooth_home | keyframe
+    duration_s: 3.0                # 平滑归位时间
+    home_qpos:
+      left: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      right: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+  # ── 安全约束 ──────────────────────────────────────────────
+  safety:
+    joint_limits:
+      enabled: true
+      # 每关节安全范围 (null = 从 MJCF joint range 自动读取)
+      left:
+        joint_1_l: null
+        joint_2_l: null
+        joint_3_l: null
+        joint_4_l: null
+        joint_5_l: null
+        joint_6_l: null
+      right:
+        joint_1_r: null
+        joint_2_r: null
+        joint_3_r: null
+        joint_4_r: null
+        joint_5_r: null
+        joint_6_r: null
+    collision_monitor:
+      enabled: true
+      penetration_warning_threshold: 0.001  # 穿透深度警告阈值 (米)
+
+# ── 相机配置 ────────────────────────────────────────────────────
+cameras:
+  # 左腕部相机
+  left_wrist:
+    mount_type: "wrist"            # wrist | fixed | custom
+    mount_body: "link_6_l"         # 挂载到末端 link
+    width: 640
+    height: 480
+    fps: 30
+
+  # 右腕部相机
+  right_wrist:
+    mount_type: "wrist"
+    mount_body: "link_6_r"
+    width: 640
+    height: 480
+    fps: 30
+
+  # 外部固定相机（俯视）
+  external:
+    mount_type: "fixed"            # 世界坐标系固定位置
+    pos: [0.5, 0.0, 1.5]           # 世界坐标 (米)
+    quat: [0.7071, 0.7071, 0.0, 0.0]  # 俯视角度 (四元数 wxyz)
+    width: 1280
+    height: 720
+    fps: 30
+
+# ── 场景物体配置 ────────────────────────────────────────────────
+scene:
+  # 基础环境
+  table:
+    enabled: true
+    size: [0.8, 1.0, 0.02]         # 长 宽 高 (米)
+    pos: [0.3, 0.0, 0.75]          # 桌面中心世界坐标 (米)
+
+  # 任务物体（程序化生成）
+  objects:
+    - name: "red_cube"
+      type: "box"
+      size: [0.04, 0.04, 0.04]     # 尺寸 (米)
+      pos: [0.4, -0.15, 0.77]      # 初始位置 (米)
+      color: [0.8, 0.1, 0.1, 1.0]
+      friction: [1.0, 0.005, 0.0001]
+
+    - name: "blue_cube"
+      type: "box"
+      size: [0.04, 0.04, 0.04]
+      pos: [0.4, 0.15, 0.77]
+      color: [0.1, 0.1, 0.8, 1.0]
+      friction: [1.0, 0.005, 0.0001]
