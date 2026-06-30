@@ -90,7 +90,7 @@ class TestDatasetActionIsJointAngles:
     """ADR-0001 核心验证：数据集 action 为关节角度，非笛卡尔位姿。"""
 
     def test_action_keys_are_joint_names(self, pipeline):
-        """数据集 features 包含关节角度 key，不包含笛卡尔增量 key。"""
+        """数据集 features 包含 action 向量（关节角度），不包含笛卡尔增量 key。"""
         robot, teleop = pipeline
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -112,18 +112,44 @@ class TestDatasetActionIsJointAngles:
 
             feature_keys = set(dataset.meta.features.keys())
 
-            # action = 关节角度
-            for name in ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]:
-                assert f"{name}.pos" in feature_keys
+            # action 是关节角度向量
+            assert "action" in feature_keys
+            # observation.state 是关节状态向量
+            assert "observation.state" in feature_keys
 
             # 不应包含笛卡尔增量（ΔT 不进数据集）
             assert "delta_pos" not in feature_keys
             assert "delta_quat" not in feature_keys
 
+    def test_observation_not_overwritten_by_action(self, pipeline):
+        """observation.state 和 action 是独立向量，不互相覆盖。"""
+        robot, teleop = pipeline
+
+        obs_keys = list(robot.observation_features.keys())
+        act_keys = list(robot.action_features.keys())
+
+        # 锁定 T_begin（get_action 自动锁定），然后推进多帧使 ΔT 非零
+        teleop.get_action()  # locks T_begin at frame 0
+        for _ in range(5):
+            teleop.step()
+
+        obs = robot.get_observation()
+        action = teleop.get_action()
+        sent = robot.send_action(action)
+
+        obs_vec = np.array([obs[k] for k in obs_keys], dtype=np.float32)
+        act_vec = np.array([sent[k] for k in act_keys], dtype=np.float32)
+
+        assert obs_vec.shape == (6,)
+        assert act_vec.shape == (6,)
+        assert not np.allclose(obs_vec, act_vec), (
+            "observation.state 和 action 相同——可能被覆盖"
+        )
+
 
 @pytest.mark.integration
 class TestDatasetObservationIsJointState:
-    """observation.state 为关节状态。"""
+    """observation.state 为关节状态，action 为关节目标角度。"""
 
     def test_observation_keys_match_joints(self, pipeline):
         """observation keys 就是关节角度 keys（SimRobot 无相机，tracer bullet）。"""

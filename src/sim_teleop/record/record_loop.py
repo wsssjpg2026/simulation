@@ -4,6 +4,9 @@
 （关节角度），而非 Teleop 的输出（笛卡尔增量 ΔT）。
 
 不 fork LeRobot，不 monkey-patch。复用 Robot/Teleoperator 接口。
+
+帧格式遵循 LeRobot 惯例：observation.state 和 action 作为独立向量 key，
+避免命名空间冲突（observation 记录动作前的状态，action 记录 IK 目标角度）。
 """
 
 from __future__ import annotations
@@ -21,22 +24,39 @@ def build_features_dict(
     observation_features: dict,
     action_features: dict,
 ) -> dict[str, dict]:
-    """将 SimRobot/PikaSenseTeleoperator 的 features 描述转为 LeRobotDataset 格式。
+    """将 SimRobot 的 features 描述转为 LeRobotDataset 格式。
+
+    使用 LeRobot 惯例的向量 key：
+    - observation.state：所有关节状态拼成一个向量
+    - action：所有关节目标角度拼成一个向量
 
     Args:
         observation_features: {"joint1.pos": float, ...}
         action_features: {"joint1.pos": float, ...}
 
     Returns:
-        {"joint1.pos": {"dtype": "float32", "shape": (1,), "names": None}, ...}
+        {"observation.state": {"dtype": ..., "shape": (n,), "names": [...]},
+         "action": {"dtype": ..., "shape": (n,), "names": [...]}}
     """
-    features = {}
-    for key in observation_features:
-        features[key] = {"dtype": "float32", "shape": (1,), "names": None}
-    for key in action_features:
-        if key not in features:
-            features[key] = {"dtype": "float32", "shape": (1,), "names": None}
-    return features
+    obs_names = list(observation_features.keys())
+    act_names = list(action_features.keys())
+    return {
+        "observation.state": {
+            "dtype": "float32",
+            "shape": (len(obs_names),),
+            "names": obs_names,
+        },
+        "action": {
+            "dtype": "float32",
+            "shape": (len(act_names),),
+            "names": act_names,
+        },
+    }
+
+
+def _dict_to_vector(d: dict[str, float], keys: list[str]) -> np.ndarray:
+    """按 key 顺序提取值，拼成 float32 向量。"""
+    return np.array([d[k] for k in keys], dtype=np.float32)
 
 
 def sim_record(
@@ -51,10 +71,12 @@ def sim_record(
 
     每帧：
     1. teleop.step() → 推进输入设备（Mock 中推进帧，ROS 中 no-op）
-    2. robot.get_observation() → 关节状态
+    2. robot.get_observation() → 关节状态（observation）
     3. teleop.get_action() → ΔT（笛卡尔增量）
-    4. robot.send_action(ΔT) → 关节角度（返回值，写入 dataset）
-    5. dataset.add_frame({**obs, **joint_angles, "task": ...})
+    4. robot.send_action(ΔT) → 关节角度（action，写入 dataset）
+    5. dataset.add_frame({"observation.state": ..., "action": ..., "task": ...})
+
+    observation 记录的是动作前的当前状态，action 记录的是 IK 目标角度。
 
     Args:
         robot: 实现 LeRobot Robot 接口的对象（SimRobot）
@@ -64,6 +86,8 @@ def sim_record(
         n_frames: 录制帧数
         single_task: 任务标签字符串
     """
+    obs_keys = list(robot.observation_features.keys())
+    act_keys = list(robot.action_features.keys())
     frame_dt = 1.0 / fps
 
     for frame_idx in range(n_frames):
@@ -77,10 +101,11 @@ def sim_record(
         sent_action = robot.send_action(action)
 
         if dataset is not None:
-            frame = {}
-            for key, val in {**obs, **sent_action}.items():
-                frame[key] = np.array([val], dtype=np.float32)
-            frame["task"] = single_task
+            frame = {
+                "observation.state": _dict_to_vector(obs, obs_keys),
+                "action": _dict_to_vector(sent_action, act_keys),
+                "task": single_task,
+            }
             dataset.add_frame(frame)
 
         elapsed = time.perf_counter() - loop_start
@@ -90,6 +115,8 @@ def sim_record(
 
         if (frame_idx + 1) % 30 == 0:
             actual_fps = 1.0 / max(elapsed, 1e-6)
-            logger.info("Recorded frame %d/%d (%.1f Hz)", frame_idx + 1, n_frames, actual_fps)
+            logger.info(
+                "Recorded frame %d/%d (%.1f Hz)", frame_idx + 1, n_frames, actual_fps
+            )
 
     logger.info("sim_record completed: %d frames", n_frames)
