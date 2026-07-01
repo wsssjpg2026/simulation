@@ -1,0 +1,108 @@
+"""EventTrigger 抽象基类 — 可插拔的 episode 控制触发器。
+
+所有触发方式（键盘、手势、语音等）通过实现此接口接入框架。
+延迟、倒计时和确认逻辑为通用方法，所有实现共享。
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from abc import ABC, abstractmethod
+
+logger = logging.getLogger(__name__)
+
+
+class EventTrigger(ABC):
+    """Episode 控制触发器抽象接口。
+
+    poll() 返回离散事件信号，驱动 sim_record 的 episode 生命周期：
+    - 'start'：开始 / 重录当前 episode
+    - 'end'：结束当前 episode
+    - 'stop'：停止全部录制
+    - None：无事件
+
+    start_delay_s / end_delay_s / confirm 为通用配置，
+    倒计时和确认逻辑由具体方法提供（所有实现共享）。
+
+    实现包括：
+    - KeyboardEventTrigger：包装 pynput 键盘监听
+    - MockEventTrigger：测试用，回放预录事件序列
+    - 后续：手势触发、语音触发等
+
+    Args:
+        start_delay_s: 触发开始信号后等待秒数（倒计时），然后才真正录制
+        end_delay_s: 触发结束信号后继续录制秒数（缓冲），然后停止
+        confirm: True 时每段录制后终端提示保留/丢弃；False 自动保留
+    """
+
+    def __init__(
+        self,
+        start_delay_s: float = 0.0,
+        end_delay_s: float = 0.0,
+        confirm: bool = False,
+    ):
+        self.start_delay_s = start_delay_s
+        self.end_delay_s = end_delay_s
+        self.confirm = confirm
+
+    @abstractmethod
+    def connect(self) -> None:
+        """启动触发器（如键盘监听）。"""
+
+    @abstractmethod
+    def disconnect(self) -> None:
+        """停止触发器。"""
+
+    @abstractmethod
+    def poll(self) -> str | None:
+        """返回当前事件信号。
+
+        非阻塞调用。每次返回一个事件后清空，连续调用返回 None
+        直到下一个事件发生。
+
+        Returns:
+            'start' — 开始/重录当前 episode
+            'end' — 结束当前 episode
+            'stop' — 停止全部录制
+            None — 无事件
+        """
+
+    def run_start_countdown(self) -> None:
+        """start_delay_s > 0 时在终端显示倒计时。
+
+        如 start_delay_s=3 显示 "3...2...1...录制开始"。
+        start_delay_s=0 时无操作。
+        """
+        if self.start_delay_s <= 0:
+            return
+
+        remaining = int(self.start_delay_s)
+        for i in range(remaining, 0, -1):
+            print(f"\r  {i}...", end="", flush=True)
+            time.sleep(1.0)
+        print("\r  录制开始!      ")
+        logger.info("Start countdown finished (%.1fs)", self.start_delay_s)
+
+    def ask_confirm(self) -> bool:
+        """终端提示保留/丢弃本段录制。
+
+        confirm=False 时自动返回 True（保留），不提示。
+        confirm=True 时读取用户输入，默认保留（Y）。
+
+        Returns:
+            True — 保留本段录制
+            False — 丢弃本段录制
+        """
+        if not self.confirm:
+            return True
+
+        try:
+            response = input("保留本段? [Y/n] ").strip().lower()
+        except EOFError:
+            logger.debug("Non-interactive environment, keeping episode by default")
+            return True
+
+        keep = response in ("", "y", "yes")
+        logger.info("Episode confirm: %s", "keep" if keep else "discard")
+        return keep

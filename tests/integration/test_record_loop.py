@@ -11,12 +11,14 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import mujoco
 import numpy as np
 import pytest
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
+from sim_teleop.events.mock_trigger import MockEventTrigger
 from sim_teleop.pose.mock_source import MockPoseSource
 from sim_teleop.record.record_loop import build_features_dict, sim_record
 from sim_teleop.robots.sim_robot import SimRobot
@@ -377,3 +379,129 @@ class TestMultiEpisodeReset:
 
         assert dataset.meta.total_episodes == 3
         assert dataset.meta.total_frames == 15
+
+
+# ── EventTrigger 集成测试 (Issue 007) ─────────────────────────────
+
+
+@pytest.mark.integration
+class TestSimRecordWithEventTrigger:
+    """验证 sim_record 使用 EventTrigger 驱动 episode 生命周期。"""
+
+    def test_event_driven_single_episode(self, pipeline):
+        """MockEventTrigger 提供 start → N帧 None → end，录制一个 episode。"""
+        robot, teleop = pipeline
+
+        # start signal, then 15 frames of None, then end
+        events = ["start"] + [None] * 15 + ["end"]
+        trigger = MockEventTrigger(events, start_delay_s=0, end_delay_s=0)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = os.path.join(tmpdir, "dataset")
+            features = build_features_dict(
+                robot.observation_features, robot.action_features
+            )
+            dataset = LeRobotDataset.create(
+                repo_id="test/event_ep",
+                fps=30, features=features, root=root, use_videos=False,
+            )
+
+            sim_record(
+                robot, teleop, dataset=dataset, fps=30,
+                n_episodes=1, event_trigger=trigger,
+            )
+
+            assert dataset.meta.total_episodes == 1
+            # At least the frames recorded before 'end' signal
+            assert dataset.meta.total_frames > 0
+
+    def test_stop_terminates_recording(self, pipeline):
+        """'stop' 信号立即终止全部录制。"""
+        robot, teleop = pipeline
+
+        events = ["start", None, "stop"]
+        trigger = MockEventTrigger(events)
+
+        sim_record(
+            robot, teleop, dataset=None, fps=30,
+            n_episodes=3, event_trigger=trigger,
+        )
+        # Should not hang or error — 'stop' exits immediately
+
+    def test_confirm_discard_clears_episode(self, pipeline):
+        """confirm=True + 输入 'n' → episode 被丢弃。"""
+        robot, teleop = pipeline
+
+        events = ["start"] + [None] * 5 + ["end"]
+        trigger = MockEventTrigger(events, confirm=True)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = os.path.join(tmpdir, "dataset")
+            features = build_features_dict(
+                robot.observation_features, robot.action_features
+            )
+            dataset = LeRobotDataset.create(
+                repo_id="test/discard_ep",
+                fps=30, features=features, root=root, use_videos=False,
+            )
+
+            with patch("builtins.input", return_value="n"):
+                sim_record(
+                    robot, teleop, dataset=dataset, fps=30,
+                    n_episodes=1, event_trigger=trigger,
+                )
+
+            assert dataset.meta.total_episodes == 0
+
+    def test_confirm_keep_saves_episode(self, pipeline):
+        """confirm=True + 输入 'y' → episode 被保留。"""
+        robot, teleop = pipeline
+
+        events = ["start"] + [None] * 5 + ["end"]
+        trigger = MockEventTrigger(events, confirm=True)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = os.path.join(tmpdir, "dataset")
+            features = build_features_dict(
+                robot.observation_features, robot.action_features
+            )
+            dataset = LeRobotDataset.create(
+                repo_id="test/keep_ep",
+                fps=30, features=features, root=root, use_videos=False,
+            )
+
+            with patch("builtins.input", return_value="y"):
+                sim_record(
+                    robot, teleop, dataset=dataset, fps=30,
+                    n_episodes=1, event_trigger=trigger,
+                )
+
+            assert dataset.meta.total_episodes == 1
+
+    def test_multi_episode_with_events(self, pipeline):
+        """两个 episode：start → end → start → end → stop。"""
+        robot, teleop = pipeline
+
+        events = (
+            ["start"] + [None] * 5 + ["end"]
+            + ["start"] + [None] * 5 + ["end"]
+            + ["stop"]
+        )
+        trigger = MockEventTrigger(events)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = os.path.join(tmpdir, "dataset")
+            features = build_features_dict(
+                robot.observation_features, robot.action_features
+            )
+            dataset = LeRobotDataset.create(
+                repo_id="test/multi_event_ep",
+                fps=30, features=features, root=root, use_videos=False,
+            )
+
+            sim_record(
+                robot, teleop, dataset=dataset, fps=30,
+                n_episodes=5, event_trigger=trigger,
+            )
+
+            assert dataset.meta.total_episodes == 2

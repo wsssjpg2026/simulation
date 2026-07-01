@@ -7,15 +7,23 @@
 
 帧格式遵循 LeRobot 惯例：observation.state 和 action 作为独立向量 key，
 避免命名空间冲突（observation 记录动作前的状态，action 记录 IK 目标角度）。
+
+可选传入 EventTrigger（Issue 007）时，episode 生命周期由事件驱动：
+- 等待 'start' 信号 → 倒计时 → 录制
+- 'end' 信号后继续录制 end_delay_s 秒 → 停止
+- 录制结束后 confirm 提示保留/丢弃
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from sim_teleop.events.base import EventTrigger
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +75,7 @@ def sim_record(
     n_frames: int = 100,
     single_task: str = "teleop",
     n_episodes: int = 1,
+    event_trigger: EventTrigger | None = None,
 ) -> None:
     """自定义录制循环。
 
@@ -79,68 +88,195 @@ def sim_record(
 
     observation 记录的是动作前的当前状态，action 记录的是 IK 目标角度。
 
+    **无 EventTrigger 时**（默认）：按 n_frames × n_episodes 固定录制。
+    **有 EventTrigger 时**（Issue 007）：episode 生命周期由事件驱动——
+    等待 'start' 信号 + 倒计时后开始录制，'end' 信号后缓冲 end_delay_s
+    秒再停止，结束后 confirm 提示保留/丢弃。
+
     多 episode 时，episode 之间调用 robot.reset()（平滑归位 + 物体重置），
-    不录制重置阶段。每个 episode 结束后调用 dataset.save_episode()。
+    不录制重置阶段。
 
     Args:
         robot: 实现 LeRobot Robot 接口的对象（SimRobot）
         teleop: 实现 LeRobot Teleoperator 接口的对象（PikaSenseTeleoperator）
         dataset: LeRobotDataset 实例（None 时不录制，仅运行管线）
         fps: 控制帧率（Hz）
-        n_frames: 每个 episode 录制帧数
+        n_frames: 每个 episode 录制帧数（event_trigger 模式下忽略）
         single_task: 任务标签字符串
-        n_episodes: 录制 episode 数（>1 时 episode 间自动重置）
+        n_episodes: 录制 episode 数上限（>1 时 episode 间自动重置）
+        event_trigger: EventTrigger 实例。提供时启用事件驱动模式。
     """
     obs_keys = list(robot.observation_features.keys())
     act_keys = list(robot.action_features.keys())
     frame_dt = 1.0 / fps
 
-    for episode_idx in range(n_episodes):
-        logger.info("Episode %d/%d started", episode_idx + 1, n_episodes)
+    if event_trigger is not None:
+        event_trigger.connect()
 
-        if episode_idx > 0:
-            if hasattr(robot, "reset"):
-                robot.reset()
-            if hasattr(teleop, "reset_reference"):
-                teleop.reset_reference()
-            logger.info("Episode %d reset complete", episode_idx)
+    try:
+        for episode_idx in range(n_episodes):
+            if event_trigger is not None:
+                if not _wait_for_start(event_trigger, episode_idx):
+                    return
+                event_trigger.run_start_countdown()
 
-        for frame_idx in range(n_frames):
-            loop_start = time.perf_counter()
+            if episode_idx > 0:
+                if hasattr(robot, "reset"):
+                    robot.reset()
+                if hasattr(teleop, "reset_reference"):
+                    teleop.reset_reference()
+                logger.info("Episode %d reset complete", episode_idx)
 
-            if hasattr(teleop, "step"):
-                teleop.step()
+            logger.info("Episode %d/%d started", episode_idx + 1, n_episodes)
 
-            obs = robot.get_observation()
-            action = teleop.get_action()
-            sent_action = robot.send_action(action)
-
-            if dataset is not None:
-                frame = {
-                    "observation.state": _dict_to_vector(obs, obs_keys),
-                    "action": _dict_to_vector(sent_action, act_keys),
-                    "task": single_task,
-                }
-                dataset.add_frame(frame)
-
-            elapsed = time.perf_counter() - loop_start
-            sleep_time = frame_dt - elapsed
-            if sleep_time > 0:
-                time.sleep(sleep_time)
-
-            if (frame_idx + 1) % 30 == 0:
-                actual_fps = 1.0 / max(elapsed, 1e-6)
-                logger.info(
-                    "Episode %d: frame %d/%d (%.1f Hz)",
-                    episode_idx, frame_idx + 1, n_frames, actual_fps
+            if event_trigger is not None:
+                stop_all = _record_episode_events(
+                    robot, teleop, dataset, obs_keys, act_keys,
+                    frame_dt, single_task, episode_idx, event_trigger,
+                )
+            else:
+                _record_episode_fixed(
+                    robot, teleop, dataset, obs_keys, act_keys,
+                    frame_dt, n_frames, single_task, episode_idx,
                 )
 
-        if dataset is not None:
-            dataset.save_episode()
+            if dataset is not None:
+                if event_trigger is not None and not event_trigger.ask_confirm():
+                    dataset.clear_episode_buffer()
+                    logger.info("Episode %d discarded", episode_idx + 1)
+                else:
+                    dataset.save_episode()
+                    logger.info("Episode %d saved", episode_idx + 1)
+
+            if event_trigger is not None and stop_all:
+                logger.info("Recording stopped by user")
+                return
+    finally:
+        if event_trigger is not None:
+            event_trigger.disconnect()
+
+    logger.info("sim_record completed: %d episode(s)", n_episodes)
+
+
+def _wait_for_start(trigger: EventTrigger, episode_idx: int) -> bool:
+    """阻塞等待 'start' 信号。返回 False 如果收到 'stop'。"""
+    logger.info(
+        "Waiting for start signal (episode %d)...", episode_idx + 1
+    )
+    while True:
+        event = trigger.poll()
+        if event == "start":
+            return True
+        if event == "stop":
+            return False
+        time.sleep(0.01)
+
+
+def _record_frame(
+    robot: Any,
+    teleop: Any,
+    dataset: Any | None,
+    obs_keys: list[str],
+    act_keys: list[str],
+    single_task: str,
+) -> None:
+    """录制单帧：step → obs → action → send → add_frame。"""
+    if hasattr(teleop, "step"):
+        teleop.step()
+
+    obs = robot.get_observation()
+    action = teleop.get_action()
+    sent_action = robot.send_action(action)
+
+    if dataset is not None:
+        frame = {
+            "observation.state": _dict_to_vector(obs, obs_keys),
+            "action": _dict_to_vector(sent_action, act_keys),
+            "task": single_task,
+        }
+        dataset.add_frame(frame)
+
+
+def _record_episode_fixed(
+    robot: Any,
+    teleop: Any,
+    dataset: Any | None,
+    obs_keys: list[str],
+    act_keys: list[str],
+    frame_dt: float,
+    n_frames: int,
+    single_task: str,
+    episode_idx: int,
+) -> None:
+    """固定帧数录制（无 EventTrigger 时的原有行为）。"""
+    for frame_idx in range(n_frames):
+        loop_start = time.perf_counter()
+
+        _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
+
+        elapsed = time.perf_counter() - loop_start
+        sleep_time = frame_dt - elapsed
+        if sleep_time > 0:
+            time.sleep(sleep_time)
+
+        if (frame_idx + 1) % 30 == 0:
+            actual_fps = 1.0 / max(elapsed, 1e-6)
             logger.info(
-                "Episode %d saved (%d frames)", episode_idx, n_frames
+                "Episode %d: frame %d/%d (%.1f Hz)",
+                episode_idx, frame_idx + 1, n_frames, actual_fps,
             )
 
-    logger.info(
-        "sim_record completed: %d episode(s) × %d frames", n_episodes, n_frames
-    )
+
+def _record_episode_events(
+    robot: Any,
+    teleop: Any,
+    dataset: Any | None,
+    obs_keys: list[str],
+    act_keys: list[str],
+    frame_dt: float,
+    single_task: str,
+    episode_idx: int,
+    trigger: EventTrigger,
+) -> bool:
+    """事件驱动录制。返回 True 如果收到 'stop'（停止全部录制）。
+
+    录制循环中每帧 poll() 一次：
+    - 'stop' → 立即返回 True
+    - 'end' → 记录结束时刻，继续录制 end_delay_s 秒后返回 False
+    - None → 继续录制
+    """
+    end_time: float | None = None
+    frame_idx = 0
+
+    while True:
+        loop_start = time.perf_counter()
+
+        event = trigger.poll()
+        if event == "stop":
+            return True
+        if event == "end" and end_time is None:
+            end_time = time.perf_counter()
+            logger.info(
+                "End signal received, buffering %.1fs",
+                trigger.end_delay_s,
+            )
+
+        _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
+
+        frame_idx += 1
+        if frame_idx % 30 == 0:
+            logger.info("Episode %d: frame %d", episode_idx + 1, frame_idx)
+
+        if end_time is not None:
+            elapsed_since_end = time.perf_counter() - end_time
+            if elapsed_since_end >= trigger.end_delay_s:
+                logger.info(
+                    "Episode %d ended after buffer (%d frames)",
+                    episode_idx + 1, frame_idx,
+                )
+                return False
+
+        elapsed = time.perf_counter() - loop_start
+        sleep_time = frame_dt - elapsed
+        if sleep_time > 0:
+            time.sleep(sleep_time)

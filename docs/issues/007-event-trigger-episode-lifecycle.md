@@ -16,13 +16,13 @@ PRD: docs/prd.md
 
 ## Acceptance criteria
 
-- [ ] `events/base.py`：EventTrigger ABC，包含延迟配置和倒计时逻辑
-- [ ] `events/keyboard_trigger.py`：KeyboardEventTrigger 包装 LeRobot 键盘监听
-- [ ] start_delay_s 倒计时：触发开始信号后，终端显示倒计时（如 "3...2...1...录制开始"），倒计时结束后才真正开始录制
-- [ ] end_delay_s 缓冲：触发结束信号后，继续录制 N 秒再停止（让用户完成最后动作）
-- [ ] Post-episode 确认：录制结束后终端提示 "保留本段? [Y/n]"，n 则 clear_episode_buffer() 丢弃
-- [ ] sim_record() 使用 EventTrigger 替代原生 events
-- [ ] 测试 `tests/unit/test_event_trigger.py`：延迟逻辑、确认逻辑（mock stdin）
+- [x] `events/base.py`：EventTrigger ABC，包含延迟配置和倒计时逻辑
+- [x] `events/keyboard_trigger.py`：KeyboardEventTrigger 包装 LeRobot 键盘监听
+- [x] start_delay_s 倒计时：触发开始信号后，终端显示倒计时（如 "3...2...1...录制开始"），倒计时结束后才真正开始录制
+- [x] end_delay_s 缓冲：触发结束信号后，继续录制 N 秒再停止（让用户完成最后动作）
+- [x] Post-episode 确认：录制结束后终端提示 "保留本段? [Y/n]"，n 则 clear_episode_buffer() 丢弃
+- [x] sim_record() 使用 EventTrigger 替代原生 events
+- [x] 测试 `tests/unit/test_event_trigger.py`：延迟逻辑、确认逻辑（mock stdin）
 
 ## Blocked by
 
