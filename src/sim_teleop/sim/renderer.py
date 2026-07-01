@@ -58,7 +58,7 @@ class CameraRenderer:
         for cfg in camera_configs:
             cam_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, cfg.name)
             if cam_id < 0:
-                logger.error("Camera '%s' not found in model, skipping", cfg.name)
+                logger.warning("Camera '%s' not found in model, skipping", cfg.name)
                 continue
 
             self._cam_ids[cfg.name] = cam_id

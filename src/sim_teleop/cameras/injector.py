@@ -116,7 +116,7 @@ def _inject_wrist_camera(worldbody: ET.Element, cam: CameraConfig) -> None:
 
     cam_el = _make_camera_element(cam)
     target_body.append(cam_el)
-    logger.info(
+    logger.debug(
         "Injected wrist camera '%s' onto body '%s'",
         cam.name,
         cam.mount_body,
@@ -127,7 +127,7 @@ def _inject_fixed_camera(worldbody: ET.Element, cam: CameraConfig) -> None:
     """将 fixed 相机注入为 worldbody 的子元素。"""
     cam_el = _make_camera_element(cam)
     worldbody.append(cam_el)
-    logger.info(
+    logger.debug(
         "Injected fixed camera '%s' at pos=%s",
         cam.name,
         cam.pos,
