@@ -12,6 +12,7 @@ import os
 import tempfile
 from pathlib import Path
 
+import mujoco
 import numpy as np
 import pytest
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
@@ -79,7 +80,6 @@ class TestSimRecordPipeline:
             sim_record(
                 robot, teleop, dataset=dataset, fps=30, n_frames=15, single_task="pick_place"
             )
-            dataset.save_episode()
 
             assert dataset.meta.total_episodes == 1
             assert dataset.meta.total_frames == 15
@@ -108,7 +108,6 @@ class TestDatasetActionIsJointAngles:
             )
 
             sim_record(robot, teleop, dataset=dataset, fps=30, n_frames=5)
-            dataset.save_episode()
 
             feature_keys = set(dataset.meta.features.keys())
 
@@ -214,3 +213,148 @@ class TestSimRobotNonZeroRotation:
                 assert np.isfinite(val), f"{key} is not finite: {val}"
         finally:
             robot.disconnect()
+
+
+# ── 多 Episode 重置测试 (Issue 005) ──────────────────────────────────
+
+
+@pytest.mark.integration
+class TestMultiEpisodeReset:
+    """验证 sim_record(n_episodes>1) 在 episode 间调用 robot.reset()。"""
+
+    @pytest.fixture
+    def scene_robot_with_objects(self):
+        """带场景物体 + reset 配置的 SimRobot。"""
+        cfg = {
+            "robot": {
+                "mjcf_path": TEST_ARM_XML,
+                "mode": "single",
+                "sim_freq": 500,
+                "arms": {
+                    "single": {
+                        "ee_body": "hand",
+                        "joints": [
+                            "joint1", "joint2", "joint3",
+                            "joint4", "joint5", "joint6",
+                        ],
+                    },
+                },
+                "reset": {
+                    "type": "smooth_home",
+                    "duration_s": 0.3,
+                    "home_qpos": {"single": [0.0] * 6},
+                },
+            },
+            "scene": {
+                "table": {"enabled": True, "size": [0.8, 1.0, 0.02], "pos": [0.3, 0.0, 0.75]},
+                "objects": [
+                    {
+                        "name": "test_cube",
+                        "type": "box",
+                        "size": [0.04, 0.04, 0.04],
+                        "pos": [0.3, 0.0, 0.8],
+                    },
+                ],
+            },
+        }
+        robot = SimRobot(scene_config=cfg)
+        robot.connect()
+        yield robot
+        robot.disconnect()
+
+    def test_multi_episode_does_not_crash(self, scene_robot_with_objects):
+        """多 episode 录制不崩溃。"""
+        teleop = PikaSenseTeleoperator(MockPoseSource(_make_trajectory(20)))
+        teleop.connect()
+
+        try:
+            sim_record(
+                scene_robot_with_objects,
+                teleop,
+                dataset=None,
+                fps=50,
+                n_frames=5,
+                n_episodes=2,
+            )
+        finally:
+            teleop.disconnect()
+
+    def test_arm_returns_home_between_episodes(self, scene_robot_with_objects):
+        """Episode 间机械臂归位：ep2 开始时关节角度接近 home。"""
+        teleop = PikaSenseTeleoperator(MockPoseSource(_make_trajectory(20)))
+        teleop.connect()
+
+        try:
+            sim_record(
+                scene_robot_with_objects,
+                teleop,
+                dataset=None,
+                fps=50,
+                n_frames=5,
+                n_episodes=2,
+            )
+        finally:
+            teleop.disconnect()
+
+        obs = scene_robot_with_objects.get_observation()
+        for key, val in obs.items():
+            assert abs(val) < 0.1, f"{key} not near home after multi-episode: {val}"
+
+    def test_object_position_reset_between_episodes(self, scene_robot_with_objects):
+        """Episode 间物体回到初始位置。"""
+        model = scene_robot_with_objects._model
+        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "test_cube")
+        adr = model.jnt_qposadr[jid]
+
+        teleop = PikaSenseTeleoperator(MockPoseSource(_make_trajectory(20)))
+        teleop.connect()
+
+        try:
+            sim_record(
+                scene_robot_with_objects,
+                teleop,
+                dataset=None,
+                fps=50,
+                n_frames=5,
+                n_episodes=2,
+            )
+        finally:
+            teleop.disconnect()
+
+        snap = scene_robot_with_objects._sim_thread.get_snapshot()
+        np.testing.assert_allclose(
+            snap.qpos[adr:adr + 3], [0.3, 0.0, 0.8], atol=1e-2
+        )
+
+    def test_multi_episode_dataset_has_episodes(self, scene_robot_with_objects, tmp_path):
+        """多 episode 录制后 dataset 有正确的 episode 数量。"""
+        features = build_features_dict(
+            scene_robot_with_objects.observation_features,
+            scene_robot_with_objects.action_features,
+        )
+        root = os.path.join(tmp_path, "multi_ep_dataset")
+        dataset = LeRobotDataset.create(
+            repo_id="test/multi_ep",
+            fps=50,
+            features=features,
+            root=root,
+            use_videos=False,
+        )
+
+        teleop = PikaSenseTeleoperator(MockPoseSource(_make_trajectory(20)))
+        teleop.connect()
+
+        try:
+            sim_record(
+                scene_robot_with_objects,
+                teleop,
+                dataset=dataset,
+                fps=50,
+                n_frames=5,
+                n_episodes=3,
+            )
+        finally:
+            teleop.disconnect()
+
+        assert dataset.meta.total_episodes == 3
+        assert dataset.meta.total_frames == 15

@@ -213,3 +213,105 @@ class TestNoRenderer:
         """没有渲染器时，快照 images 为空字典。"""
         snap = sim_thread.get_snapshot()
         assert snap.images == {}
+
+
+# ── reset_state 测试 (Issue 005) ──────────────────────────────────────
+
+
+@pytest.mark.integration
+class TestResetState:
+    def test_reset_qpos_reflected_in_snapshot(self, sim_thread):
+        """reset_state 写入的 qpos 立即反映在快照中。"""
+        new_qpos = np.array([0.1, -0.2, 0.3, -0.1, 0.05, -0.05])
+        sim_thread.reset_state(new_qpos)
+        snap = sim_thread.get_snapshot()
+        np.testing.assert_allclose(snap.qpos, new_qpos, atol=1e-6)
+
+    def test_reset_zeros_qvel_by_default(self, sim_thread):
+        """reset_state 不提供 qvel 时归零。"""
+        sim_thread.set_target_qpos(np.array([0.0, 0.3, 0.3, 0.0, 0.0, 0.0]))
+        time.sleep(0.1)
+
+        sim_thread.reset_state(sim_thread.model.qpos0)
+        snap = sim_thread.get_snapshot()
+        np.testing.assert_allclose(snap.qvel, 0.0, atol=1e-6)
+
+    def test_reset_sets_target_to_reset_qpos(self, sim_thread):
+        """reset_state 后，控制目标也被设为重置 qpos（防止臂立即偏移）。"""
+        new_qpos = np.array([0.1, 0.0, 0.0, 0.0, 0.0, 0.0])
+        sim_thread.reset_state(new_qpos)
+        np.testing.assert_allclose(sim_thread._target_qpos, new_qpos, atol=1e-6)
+
+
+@pytest.mark.integration
+class TestCtrlMappingWithFreeJoints:
+    """当模型含 free joint 物体时（nq > nu），ctrl 映射仍正确。"""
+
+    @pytest.fixture
+    def sim_with_object(self):
+        xml = """
+        <mujoco>
+          <option gravity="0 0 -9.81"/>
+          <worldbody>
+            <geom name="ground" type="plane" size="2 2 0.001"/>
+            <body name="arm" pos="0 0 0.5">
+              <joint name="j1" type="hinge" axis="0 0 1"
+                     range="-3.14 3.14" armature="0.1" damping="0.1"/>
+              <geom type="capsule" fromto="0 0 0 0.1 0 0" size="0.02" mass="0.5"/>
+            </body>
+            <body name="cube" pos="0.3 0 0.85">
+              <joint type="free"/>
+              <geom type="box" size="0.04 0.04 0.04" mass="0.1"/>
+            </body>
+          </worldbody>
+          <actuator>
+            <position name="a1" joint="j1" kp="200" kv="20"/>
+          </actuator>
+        </mujoco>
+        """
+        model = mujoco.MjModel.from_xml_string(xml)
+        sim = SimThread(model, sim_freq=500.0)
+        sim.start()
+        yield sim
+        sim.stop()
+
+    def test_nq_greater_than_nu(self, sim_with_object):
+        """hinge(1) + free(7) = 8 DOF, 但只有 1 actuator。"""
+        assert sim_with_object.model.nq == 8
+        assert sim_with_object.model.nu == 1
+
+    def test_sim_runs_without_crash(self, sim_with_object):
+        """nq > nu 时仿真线程正常运行。"""
+        time.sleep(0.1)
+        snap = sim_with_object.get_snapshot()
+        assert snap.qpos.shape == (8,)
+
+    def test_set_target_moves_arm_only(self, sim_with_object):
+        """set_target_qpos 只影响 actuated joint，不碰 free joint DOF。
+
+        验证 ctrl 正确映射：目标写入后 arm joint 移动（不保持初始零位）。
+        free joint DOF 不被 actuator 驱动（受重力影响但非 ctrl 直接控制）。
+        """
+        target = np.zeros(8)
+        target[0] = 1.0  # arm joint 目标
+        sim_with_object.set_target_qpos(target)
+        time.sleep(1.0)
+
+        snap = sim_with_object.get_snapshot()
+        # arm joint 应从 0 移动到非零值（PD 控制器正在驱动它）
+        assert abs(snap.qpos[0]) > 0.01, "arm joint 未响应 ctrl 目标"
+        # ctrl 值应正确映射到 actuator（不是 free joint DOF）
+        assert sim_with_object.data.ctrl[0] == pytest.approx(1.0, abs=1e-6)
+
+    def test_reset_state_with_free_joint(self, sim_with_object):
+        """reset_state 能重置 free joint 物体位置。"""
+        model = sim_with_object.model
+        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "cube")
+        adr = model.jnt_qposadr[jid]
+
+        displaced = model.qpos0.copy()
+        displaced[adr:adr + 3] = [0.5, 0.5, 0.3]
+
+        sim_with_object.reset_state(displaced)
+        snap = sim_with_object.get_snapshot()
+        np.testing.assert_allclose(snap.qpos[adr:adr + 3], [0.5, 0.5, 0.3], atol=1e-6)

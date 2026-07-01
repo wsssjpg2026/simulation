@@ -12,15 +12,15 @@ PRD: docs/prd.md
 
 ## Acceptance criteria
 
-- [ ] `src/sim_teleop/` 下所有子包目录和 `__init__.py` 创建完成（robots/, teleoperators/, pose/, ik/, scene/, cameras/, events/, record/, sim/, math/, safety/）
-- [ ] `pip install -e .` 在 conda mujoco 环境中成功
-- [ ] `import sim_teleop` 不报错
-- [ ] `tests/conftest.py` 包含 MockPoseSource fixture（实现 PoseSource 接口骨架，回放预录位姿序列）
-- [ ] `tests/unit/` 下至少有一个冒烟测试验证 pytest 能运行
-- [ ] CLI 入口 `sim-teleop-record` 和 `sim-teleop-teleoperate` 注册成功（`pyproject.toml` 中的 entry point）
-- [ ] `pytest tests/` 零失败退出
-- [ ] PoseSource ABC 定义在 `pose/base.py`，接口：`connect()`, `disconnect()`, `get_latest_pose() -> (position[3], rotation[4])`, `get_latest_gripper() -> float`
-- [ ] MockPoseSource 实现 PoseSource，接受一个预录轨迹列表，按帧返回
+- [x] `src/sim_teleop/` 下所有子包目录和 `__init__.py` 创建完成（robots/, teleoperators/, pose/, ik/, scene/, cameras/, events/, record/, sim/, math/, safety/）
+- [x] `pip install -e .` 在 conda mujoco 环境中成功
+- [x] `import sim_teleop` 不报错
+- [x] `tests/conftest.py` 包含 MockPoseSource fixture（实现 PoseSource 接口骨架，回放预录位姿序列）
+- [x] `tests/unit/` 下至少有一个冒烟测试验证 pytest 能运行
+- [x] CLI 入口 `sim-teleop-record` 和 `sim-teleop-teleoperate` 注册成功（`pyproject.toml` 中的 entry point）
+- [x] `pytest tests/` 零失败退出
+- [x] PoseSource ABC 定义在 `pose/base.py`，接口：`connect()`, `disconnect()`, `get_latest_pose() -> (position[3], rotation[4])`, `get_latest_gripper() -> float`
+- [x] MockPoseSource 实现 PoseSource，接受一个预录轨迹列表，按帧返回
 
 ## Blocked by
 

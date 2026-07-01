@@ -83,6 +83,15 @@ class SimThread:
         self._thread: threading.Thread | None = None
         self._step_count = 0
 
+        # 当场景含自由度物体（free joint）时，nq > nu。需要从完整 qpos
+        # 中提取 actuator 对应的关节角度写入 ctrl，否则会形状不匹配。
+        if model.nu > 0:
+            self._ctrl_qpos_adr = np.array(
+                [model.jnt_qposadr[model.actuator_trnid[i, 0]] for i in range(model.nu)]
+            )
+        else:
+            self._ctrl_qpos_adr = np.array([], dtype=int)
+
         self._frozen_qpos = model.qpos0.copy()
         self._frozen_qvel = np.zeros(model.nv)
         self._last_images: dict[str, np.ndarray] = {}
@@ -124,6 +133,33 @@ class SimThread:
         with self._lock:
             self._target_qpos = target.copy()
 
+    def reset_state(
+        self, qpos: np.ndarray, qvel: np.ndarray | None = None
+    ) -> None:
+        """在锁内直接写入完整 qpos/qvel，刷新控制目标和冻结快照。
+
+        用于 episode 重置：机械臂归位 + 物体回到初始位置。
+        调用后立即执行 mj_forward 以更新派生量（site_xpos 等）。
+
+        Args:
+            qpos: 完整 qpos 向量（长度 = model.nq）
+            qvel: 完整 qvel 向量；None 时归零
+        """
+        with self._lock:
+            self._data.qpos[:] = qpos
+            if qvel is not None:
+                self._data.qvel[:] = qvel
+            else:
+                self._data.qvel[:] = 0.0
+            if len(self._ctrl_qpos_adr) > 0:
+                self._data.ctrl[:] = qpos[self._ctrl_qpos_adr]
+            mujoco.mj_forward(self._model, self._data)
+            self._target_qpos = qpos.copy()
+            self._frozen_qpos = self._data.qpos.copy()
+            self._frozen_qvel = self._data.qvel.copy()
+            self._frozen_step = self._step_count
+        logger.debug("reset_state: qpos written, nq=%d", self._model.nq)
+
     def get_snapshot(self) -> SimSnapshot:
         """读取冻结的原子快照（控制线程调用，非阻塞）。
 
@@ -147,7 +183,8 @@ class SimThread:
 
         while not self._shutdown_event.is_set():
             with self._lock:
-                self._data.ctrl[:] = self._target_qpos
+                if len(self._ctrl_qpos_adr) > 0:
+                    self._data.ctrl[:] = self._target_qpos[self._ctrl_qpos_adr]
                 mujoco.mj_step(self._model, self._data)
 
                 if self._renderer is not None:

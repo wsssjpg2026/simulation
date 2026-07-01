@@ -226,3 +226,46 @@ class TestSceneConfig:
             ],
         )
         assert cfg.to_asset_xml() == ""
+
+
+class TestDynamicObjects:
+    def test_dynamic_defaults_true(self):
+        obj = SceneObject(name="cube", type="box", size=[0.04, 0.04, 0.04], pos=[0, 0, 0.8])
+        assert obj.dynamic is True
+
+    def test_dynamic_true_has_free_joint(self):
+        obj = SceneObject(
+            name="cube", type="box", size=[0.04, 0.04, 0.04], pos=[0, 0, 0.8],
+            dynamic=True,
+        )
+        xml = obj.to_xml()
+        assert 'type="free"' in xml
+
+    def test_dynamic_false_no_free_joint(self):
+        obj = SceneObject(
+            name="cube", type="box", size=[0.04, 0.04, 0.04], pos=[0, 0, 0.8],
+            dynamic=False,
+        )
+        xml = obj.to_xml()
+        assert '<joint' not in xml
+
+    def test_from_dict_dynamic_true(self):
+        d = {
+            "name": "cube", "type": "box", "size": [0.04, 0.04, 0.04],
+            "pos": [0, 0, 0.8], "dynamic": True,
+        }
+        obj = SceneObject.from_dict(d)
+        assert obj.dynamic is True
+
+    def test_from_dict_dynamic_false(self):
+        d = {
+            "name": "wall", "type": "box", "size": [0.5, 0.5, 0.01],
+            "pos": [0, 0, 0.5], "dynamic": False,
+        }
+        obj = SceneObject.from_dict(d)
+        assert obj.dynamic is False
+
+    def test_from_dict_defaults_to_dynamic(self):
+        d = {"name": "cube", "type": "box", "size": [0.04, 0.04, 0.04], "pos": [0, 0, 0.8]}
+        obj = SceneObject.from_dict(d)
+        assert obj.dynamic is True

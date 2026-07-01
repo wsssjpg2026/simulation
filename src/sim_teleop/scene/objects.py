@@ -29,6 +29,7 @@ class SceneObject:
         friction: MuJoCo friction 参数 [sliding, torsional, rolling]；None 表示用默认
         mesh_path: mesh 文件路径（仅 type=mesh 时需要）
         scale: mesh 缩放 [sx, sy, sz]（仅 type=mesh 时使用）
+        dynamic: 是否可移动（True=添加 free joint，物体可被推动并在重置时回到初始位置）
     """
 
     name: str
@@ -39,6 +40,7 @@ class SceneObject:
     friction: list[float] | None = None
     mesh_path: str | None = None
     scale: list[float] = field(default_factory=lambda: [1.0, 1.0, 1.0])
+    dynamic: bool = True
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> SceneObject:
@@ -51,6 +53,7 @@ class SceneObject:
             friction=list(d["friction"]) if "friction" in d else None,
             mesh_path=d.get("mesh_path"),
             scale=list(d.get("scale", [1.0, 1.0, 1.0])),
+            dynamic=d.get("dynamic", True),
         )
 
     def to_xml(self) -> str:
@@ -68,13 +71,13 @@ class SceneObject:
             fric_str = " ".join(str(f) for f in self.friction)
             geom_line += f' friction="{fric_str}"'
 
-        parts = [
-            f'      <body name="{self.name}" pos="{pos_str}">',
-            geom_line + " />",
-            "      </body>",
-        ]
+        parts = [f'      <body name="{self.name}" pos="{pos_str}">']
+        if self.dynamic:
+            parts.append('        <joint type="free"/>')
+        parts.append(geom_line + " />")
+        parts.append("      </body>")
         xml = "\n".join(parts)
-        logger.debug("SceneObject '%s' XML generated", self.name)
+        logger.debug("SceneObject '%s' XML generated (dynamic=%s)", self.name, self.dynamic)
         return xml
 
     def to_asset_xml(self) -> str:

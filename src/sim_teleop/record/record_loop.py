@@ -66,6 +66,7 @@ def sim_record(
     fps: int = 30,
     n_frames: int = 100,
     single_task: str = "teleop",
+    n_episodes: int = 1,
 ) -> None:
     """自定义录制循环。
 
@@ -78,45 +79,66 @@ def sim_record(
 
     observation 记录的是动作前的当前状态，action 记录的是 IK 目标角度。
 
+    多 episode 时，episode 之间调用 robot.reset()（平滑归位 + 物体重置），
+    不录制重置阶段。每个 episode 结束后调用 dataset.save_episode()。
+
     Args:
         robot: 实现 LeRobot Robot 接口的对象（SimRobot）
         teleop: 实现 LeRobot Teleoperator 接口的对象（PikaSenseTeleoperator）
         dataset: LeRobotDataset 实例（None 时不录制，仅运行管线）
         fps: 控制帧率（Hz）
-        n_frames: 录制帧数
+        n_frames: 每个 episode 录制帧数
         single_task: 任务标签字符串
+        n_episodes: 录制 episode 数（>1 时 episode 间自动重置）
     """
     obs_keys = list(robot.observation_features.keys())
     act_keys = list(robot.action_features.keys())
     frame_dt = 1.0 / fps
 
-    for frame_idx in range(n_frames):
-        loop_start = time.perf_counter()
+    for episode_idx in range(n_episodes):
+        if episode_idx > 0:
+            if hasattr(robot, "reset"):
+                robot.reset()
+            if hasattr(teleop, "reset_reference"):
+                teleop.reset_reference()
+            logger.info("Episode %d reset complete", episode_idx)
 
-        if hasattr(teleop, "step"):
-            teleop.step()
+        for frame_idx in range(n_frames):
+            loop_start = time.perf_counter()
 
-        obs = robot.get_observation()
-        action = teleop.get_action()
-        sent_action = robot.send_action(action)
+            if hasattr(teleop, "step"):
+                teleop.step()
+
+            obs = robot.get_observation()
+            action = teleop.get_action()
+            sent_action = robot.send_action(action)
+
+            if dataset is not None:
+                frame = {
+                    "observation.state": _dict_to_vector(obs, obs_keys),
+                    "action": _dict_to_vector(sent_action, act_keys),
+                    "task": single_task,
+                }
+                dataset.add_frame(frame)
+
+            elapsed = time.perf_counter() - loop_start
+            sleep_time = frame_dt - elapsed
+            if sleep_time > 0:
+                time.sleep(sleep_time)
+
+            if (frame_idx + 1) % 30 == 0:
+                actual_fps = 1.0 / max(elapsed, 1e-6)
+                logger.info(
+                    "Episode %d: frame %d/%d (%.1f Hz)",
+                    episode_idx, frame_idx + 1, n_frames, actual_fps
+                )
 
         if dataset is not None:
-            frame = {
-                "observation.state": _dict_to_vector(obs, obs_keys),
-                "action": _dict_to_vector(sent_action, act_keys),
-                "task": single_task,
-            }
-            dataset.add_frame(frame)
-
-        elapsed = time.perf_counter() - loop_start
-        sleep_time = frame_dt - elapsed
-        if sleep_time > 0:
-            time.sleep(sleep_time)
-
-        if (frame_idx + 1) % 30 == 0:
-            actual_fps = 1.0 / max(elapsed, 1e-6)
+            dataset.save_episode()
             logger.info(
-                "Recorded frame %d/%d (%.1f Hz)", frame_idx + 1, n_frames, actual_fps
+                "Episode %d saved (%d frames)", episode_idx, n_frames
             )
 
-    logger.info("sim_record completed: %d frames", n_frames)
+    logger.info(
+        "sim_record completed: %d episode(s) × %d frames", n_episodes, n_frames
+    )

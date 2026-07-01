@@ -84,6 +84,8 @@ class SceneBuilder:
 
         self._apply_user_overrides(meta)
 
+        meta.reset_config = self._robot_cfg.get("reset", {})
+
         final_xml = self._inject_environment(arm_xml)
         model = mujoco.MjModel.from_xml_string(final_xml)
 

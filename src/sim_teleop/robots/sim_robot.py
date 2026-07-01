@@ -10,6 +10,7 @@ Result + IK → 关节角度，返回关节角度（ADR-0001, ADR-0002）。
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -91,6 +92,9 @@ class SimRobot:
         self._camera_shapes: dict[str, tuple[int, int, int]] = {}
         self._connected = False
         self._T_zero: np.ndarray | None = None
+        self._initial_full_qpos: np.ndarray | None = None
+        self._home_qpos: np.ndarray | None = None
+        self._reset_duration_s: float = 3.0
 
     # ── LeRobot Robot 接口 ────────────────────────────────────────
 
@@ -134,7 +138,11 @@ class SimRobot:
         if self._ik_solver_arg is not None:
             self._ik_solver = self._ik_solver_arg
         else:
-            self._ik_solver = DLSIKSolver(self._model, site_name=self._site_name)
+            self._ik_solver = DLSIKSolver(
+                self._model,
+                site_name=self._site_name,
+                joint_names=self._joint_names,
+            )
 
         if self._camera_configs:
             self._renderer = CameraRenderer(
@@ -145,6 +153,7 @@ class SimRobot:
         self._sim_thread = SimThread(
             self._model, sim_freq=self._sim_freq, renderer=self._renderer
         )
+        self._initial_full_qpos = self._model.qpos0.copy()
         self._sim_thread.start()
         self._connected = True
         logger.info("SimRobot connected. Model: %s", self._mjcf_path)
@@ -184,6 +193,14 @@ class SimRobot:
 
         if self._camera_configs is None:
             self._camera_configs = meta.camera_configs
+
+        reset_cfg = meta.reset_config
+        home_qpos_dict = reset_cfg.get("home_qpos", {})
+        if first_side in home_qpos_dict:
+            self._home_qpos = np.array(home_qpos_dict[first_side], dtype=float)
+        elif len(self._joint_names) > 0:
+            self._home_qpos = np.zeros(len(self._joint_names))
+        self._reset_duration_s = float(reset_cfg.get("duration_s", 3.0))
 
         logger.info(
             "SimRobot scene built via SceneBuilder: side='%s', tcp='%s', joints=%s",
@@ -256,6 +273,47 @@ class SimRobot:
         self._T_zero[:3, 3] = data.site_xpos[self._site_id]
         self._T_zero[:3, :3] = data.site_xmat[self._site_id].reshape(3, 3)
         logger.debug("T_zero locked at TCP pos=%s", self._T_zero[:3, 3])
+
+    def reset(self, duration_s: float | None = None) -> None:
+        """Episode 间重置：机械臂平滑归位 + 物体回到初始位置 + 重锁 T_zero。
+
+        两阶段重置：
+        1. 平滑归位——按控制频率逐步插值目标 qpos 从当前值到 home_qpos，
+           PD 控制器跟踪变化（duration_s 内完成）。
+        2. 硬重置——物体自由度写回初始 qpos、所有速度归零，
+           确保下一 episode 从干净状态开始。
+
+        Args:
+            duration_s: 归位时长（秒）；None 时使用配置中的 reset.duration_s
+        """
+        if not self._connected or self._sim_thread is None:
+            raise RuntimeError("SimRobot not connected")
+
+        dur = duration_s if duration_s is not None else self._reset_duration_s
+        home = (
+            self._home_qpos
+            if self._home_qpos is not None
+            else np.zeros(len(self._qpos_adr))
+        )
+
+        snap = self._sim_thread.get_snapshot()
+        current_arm = np.array([snap.qpos[adr] for adr in self._qpos_adr])
+
+        n_steps = max(int(dur * self._sim_freq), 1)
+        dt = 1.0 / self._sim_freq
+        for i in range(n_steps):
+            alpha = (i + 1) / n_steps
+            interp = current_arm + (home - current_arm) * alpha
+            self._sim_thread.set_target_qpos(self._full_qpos_from_joints(interp))
+            time.sleep(dt)
+
+        reset_qpos = self._initial_full_qpos.copy()
+        for adr, val in zip(self._qpos_adr, home):
+            reset_qpos[adr] = val
+        self._sim_thread.reset_state(reset_qpos, np.zeros(self._model.nv))
+
+        self.reset_reference()
+        logger.info("SimRobot reset complete (duration=%.1fs)", dur)
 
     # ── 内部工具 ──────────────────────────────────────────────────
 

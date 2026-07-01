@@ -16,7 +16,7 @@ import logging
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from sim_teleop.cameras.injector import CameraConfig
@@ -46,12 +46,15 @@ class AssemblyMetadata:
         joint_names: 各臂关节名列表（已加后缀），如 {"left": ["joint1_l", ...]}
         gripper_joints: 各臂夹爪关节名（已加后缀），如 {"left": "gripper_joint_l"}
         camera_configs: 相机配置列表（由 SceneBuilder 填充，供渲染层使用）
+        reset_config: 重置配置 dict（来自 YAML robot.reset 段），
+                      如 {"type": "smooth_home", "duration_s": 3.0, "home_qpos": {...}}
     """
 
     tcp_sites: dict[str, str] = field(default_factory=dict)
     joint_names: dict[str, list[str]] = field(default_factory=dict)
     gripper_joints: dict[str, str | None] = field(default_factory=dict)
     camera_configs: list[CameraConfig] = field(default_factory=list)
+    reset_config: dict[str, Any] = field(default_factory=dict)
 
 
 class MjcfAssembler:

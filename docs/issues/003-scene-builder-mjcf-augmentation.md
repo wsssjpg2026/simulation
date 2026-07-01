@@ -17,15 +17,15 @@ SimRobot.connect() 改为从 YAML 场景配置 + 用户 MJCF 路径加载，而�
 
 ## Acceptance criteria
 
-- [ ] `scene/builder.py`：MjSpec 程序化组装三层场景（base + arms + objects）
-- [ ] `scene/objects.py`：声明式物体定义（type/size/pos/color/friction）
-- [ ] `robots/mjcf_assembler.py`：双臂 MJCF 自动合并（单臂 → 双臂场景，左右基座位置由配置决定）
-- [ ] TCP site 在指定末端 body 上自动创建（用户只需提供 body 名）
-- [ ] Position actuator 自动注入（若 MJCF 缺失则用默认 kp/kv）
-- [ ] SimRobot.connect() 从 YAML + MJCF 路径加载场景
-- [ ] SimRobot.config 接受 arms 配置（每臂：joints 列表、ee_body、gripper_joint）
-- [ ] 测试 `tests/unit/test_scene_builder.py`：验证生成的 MJCF 包含双臂 body、TCP site、actuator
-- [ ] 测试 `tests/unit/test_mjcf_assembler.py`：验证双臂布局正确、actuator 数量正确
+- [x] `scene/builder.py`：MjSpec 程序化组装三层场景（base + arms + objects）
+- [x] `scene/objects.py`：声明式物体定义（type/size/pos/color/friction）
+- [x] `robots/mjcf_assembler.py`：双臂 MJCF 自动合并（单臂 → 双臂场景，左右基座位置由配置决定）
+- [x] TCP site 在指定末端 body 上自动创建（用户只需提供 body 名）
+- [x] Position actuator 自动注入（若 MJCF 缺失则用默认 kp/kv）
+- [x] SimRobot.connect() 从 YAML + MJCF 路径加载场景
+- [x] SimRobot.config 接受 arms 配置（每臂：joints 列表、ee_body、gripper_joint）
+- [x] 测试 `tests/unit/test_scene_builder.py`：验证生成的 MJCF 包含双臂 body、TCP site、actuator
+- [x] 测试 `tests/unit/test_mjcf_assembler.py`：验证双臂布局正确、actuator 数量正确
 
 ## Blocked by
 

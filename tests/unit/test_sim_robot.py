@@ -4,8 +4,10 @@
 Result 计算 + IK 管线（ADR-0002）。
 """
 
+import time
 from pathlib import Path
 
+import mujoco
 import numpy as np
 import pytest
 
@@ -191,4 +193,137 @@ class TestSceneConfigLoad:
         obs = robot.get_observation()
         assert "joint1_l.pos" in obs
         robot.disconnect()
+
+
+class TestReset:
+    """SimRobot.reset() — 平滑归位 + 物体重置 + 重锁 T_zero (Issue 005)。"""
+
+    @pytest.fixture
+    def scene_robot(self):
+        """SimRobot 带场景配置（含物体 + reset 配置）。"""
+        cfg = {
+            "robot": {
+                "mjcf_path": TEST_ARM_XML,
+                "mode": "single",
+                "sim_freq": 500,
+                "arms": {
+                    "single": {
+                        "ee_body": "hand",
+                        "joints": [
+                            "joint1", "joint2", "joint3",
+                            "joint4", "joint5", "joint6",
+                        ],
+                    },
+                },
+                "reset": {
+                    "type": "smooth_home",
+                    "duration_s": 0.3,
+                    "home_qpos": {"single": [0.0] * 6},
+                },
+            },
+            "scene": {
+                "table": {"enabled": True, "size": [0.8, 1.0, 0.02], "pos": [0.3, 0.0, 0.75]},
+                "objects": [
+                    {
+                        "name": "test_cube",
+                        "type": "box",
+                        "size": [0.04, 0.04, 0.04],
+                        "pos": [0.3, 0.0, 0.8],
+                    },
+                ],
+            },
+        }
+        robot = SimRobot(scene_config=cfg)
+        robot.connect()
+        yield robot
+        robot.disconnect()
+
+    def test_reset_does_not_crash(self, scene_robot):
+        scene_robot.reset(duration_s=0.2)
+
+    def test_reset_zeros_arm_joints(self, scene_robot):
+        """reset 后机械臂关节回到 home_qpos（零位）。"""
+        action = {
+            "delta_pos": np.array([0.05, 0.0, 0.0]),
+            "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]),
+            "gripper": 0.5,
+        }
+        scene_robot.send_action(action)
+        time.sleep(0.2)
+
+        scene_robot.reset(duration_s=0.3)
+
+        obs = scene_robot.get_observation()
+        for key, val in obs.items():
+            assert abs(val) < 0.05, f"{key} not near zero after reset: {val}"
+
+    def test_reset_restores_object_position(self, scene_robot):
+        """reset 后物体回到 YAML 配置的初始位置。"""
+        model = scene_robot._model
+        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "test_cube")
+        adr = model.jnt_qposadr[jid]
+
+        snap = scene_robot._sim_thread.get_snapshot()
+        displaced = snap.qpos.copy()
+        displaced[adr:adr + 3] = [0.8, 0.5, 0.3]
+        scene_robot._sim_thread.reset_state(displaced)
+
+        scene_robot.reset(duration_s=0.2)
+
+        snap = scene_robot._sim_thread.get_snapshot()
+        np.testing.assert_allclose(
+            snap.qpos[adr:adr + 3], [0.3, 0.0, 0.8], atol=1e-2
+        )
+
+    def test_reset_zeros_all_velocities(self, scene_robot):
+        """reset 后臂关节速度归零（物体受重力影响会有速度）。"""
+        model = scene_robot._model
+
+        snap = scene_robot._sim_thread.get_snapshot()
+        displaced_vel = np.zeros(model.nv)
+        # 给臂关节施加非零速度
+        for i in range(6):
+            displaced_vel[i] = 1.0
+        scene_robot._sim_thread.reset_state(snap.qpos.copy(), displaced_vel)
+
+        scene_robot.reset(duration_s=0.2)
+
+        snap = scene_robot._sim_thread.get_snapshot()
+        # 臂关节速度（前 6 个 DOF）应接近零
+        np.testing.assert_allclose(snap.qvel[:6], 0.0, atol=0.1)
+
+    def test_reset_relocks_t_zero(self, scene_robot):
+        """reset 后 T_zero 被重新锁定。"""
+        scene_robot.send_action({
+            "delta_pos": np.array([0.0, 0.0, 0.0]),
+            "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]),
+            "gripper": 0.5,
+        })
+
+        scene_robot.reset(duration_s=0.2)
+
+        assert scene_robot._T_zero is not None
+
+    def test_reset_uses_config_duration(self, scene_robot):
+        """不传 duration_s 时使用 YAML 配置中的 reset.duration_s。"""
+        start = time.perf_counter()
+        scene_robot.reset()
+        elapsed = time.perf_counter() - start
+        assert elapsed >= 0.25, f"reset took only {elapsed:.3f}s, config duration_s=0.3"
+
+    def test_reset_without_objects(self, robot):
+        """没有物体的场景也能 reset（直连 MJCF 模式）。"""
+        action = {
+            "delta_pos": np.array([0.03, 0.0, 0.0]),
+            "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]),
+            "gripper": 0.5,
+        }
+        robot.send_action(action)
+        time.sleep(0.1)
+
+        robot.reset(duration_s=0.2)
+
+        obs = robot.get_observation()
+        for key, val in obs.items():
+            assert abs(val) < 0.05
 

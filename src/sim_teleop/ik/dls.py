@@ -30,6 +30,9 @@ class DLSIKSolver(IKSolver):
         pos_tol: 位置收敛阈值（m）
         rot_tol: 旋转收敛阈值（rad）
         rot_weight: 旋转误差相对于位置误差的权重（<1 优先位置）
+        joint_names: 求解器控制的关节名列表。None 时使用模型全部关节
+                    （向后兼容）。场景含 free joint 物体时必须指定，
+                     否则 qpos 形状不匹配。
     """
 
     def __init__(
@@ -41,6 +44,7 @@ class DLSIKSolver(IKSolver):
         pos_tol: float = 1e-4,
         rot_tol: float = 1e-3,
         rot_weight: float = 0.1,
+        joint_names: list[str] | None = None,
     ):
         self._model = model
         self._damping = damping
@@ -49,11 +53,28 @@ class DLSIKSolver(IKSolver):
         self._rot_tol = rot_tol
         self._rot_weight = rot_weight
         self._site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, site_name)
+
+        if joint_names is not None:
+            jids = [
+                mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+                for name in joint_names
+            ]
+            self._qpos_adr = np.array(
+                [model.jnt_qposadr[jid] for jid in jids]
+            )
+            self._dof_adr = np.array(
+                [model.jnt_dofadr[jid] for jid in jids]
+            )
+            self._n_joints = len(joint_names)
+        else:
+            self._qpos_adr = np.arange(model.nq)
+            self._dof_adr = np.arange(model.nv)
+            self._n_joints = model.nq
         self._nv = model.nv
 
     @property
     def n_joints(self) -> int:
-        return self._nv
+        return self._n_joints
 
     def solve(
         self,
@@ -79,11 +100,12 @@ class DLSIKSolver(IKSolver):
         mujoco.mju_quat2Mat(target_mat, target_quat)
         target_mat = target_mat.reshape(3, 3)
 
-        jacp = np.zeros((3, self._nv))
-        jacr = np.zeros((3, self._nv))
+        jacp_full = np.zeros((3, self._nv))
+        jacr_full = np.zeros((3, self._nv))
 
         for iteration in range(self._max_iters):
-            data.qpos[:] = qpos
+            data.qpos[:] = self._model.qpos0.copy()
+            data.qpos[self._qpos_adr] = qpos
             mujoco.mj_forward(self._model, data)
 
             cur_pos = data.site_xpos[self._site_id]
@@ -108,7 +130,9 @@ class DLSIKSolver(IKSolver):
 
             err = np.concatenate([pos_err, rot_err * self._rot_weight])
 
-            mujoco.mj_jacSite(self._model, data, jacp, jacr, self._site_id)
+            mujoco.mj_jacSite(self._model, data, jacp_full, jacr_full, self._site_id)
+            jacp = jacp_full[:, self._dof_adr]
+            jacr = jacr_full[:, self._dof_adr]
             J = np.vstack([jacp, jacr])
 
             damping_mat = self._damping ** 2 * np.eye(6)
