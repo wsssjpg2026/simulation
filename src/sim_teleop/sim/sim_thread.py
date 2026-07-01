@@ -85,10 +85,15 @@ class SimThread:
 
         # 当场景含自由度物体（free joint）时，nq > nu。需要从完整 qpos
         # 中提取 actuator 对应的关节角度写入 ctrl，否则会形状不匹配。
+        # 仅处理关节传动（trntype=joint）；其他传动类型（tendon/muscle）
+        # 的 trnid 为 -1，需跳过。
         if model.nu > 0:
-            self._ctrl_qpos_adr = np.array(
-                [model.jnt_qposadr[model.actuator_trnid[i, 0]] for i in range(model.nu)]
-            )
+            ctrl_adrs = []
+            for i in range(model.nu):
+                jid = model.actuator_trnid[i, 0]
+                if jid >= 0:
+                    ctrl_adrs.append(model.jnt_qposadr[jid])
+            self._ctrl_qpos_adr = np.array(ctrl_adrs, dtype=int)
         else:
             self._ctrl_qpos_adr = np.array([], dtype=int)
 
