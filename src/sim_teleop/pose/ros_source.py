@@ -1,0 +1,183 @@
+"""ROSPoseSource — 通过 ROS topic 获取 Pika Sense 位姿和夹爪数据。
+
+订阅 Pika Sense 发布的 ROS topic，后台回调异步更新缓存。
+get_latest_pose() / get_latest_gripper() 非阻塞返回缓存值。
+
+构造时指定 side（"left" / "right"），每个实例只订阅单侧 topic。
+双臂场景创建两个 ROSPoseSource 实例（left + right）。
+
+Topic 约定（Pika ROS 默认）：
+  /pika_pose_l, /pika_pose_r   — geometry_msgs/PoseStamped（左手/右手位姿）
+  /gripper_l/data, /gripper_r/data — data_msgs/Gripper（夹爪 distance，米）
+
+四元数转换：ROS 消息使用 [x,y,z,w]，基类 PoseSource 约定为 [w,x,y,z]。
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+
+import numpy as np
+
+from sim_teleop.pose.base import PoseSource
+
+logger = logging.getLogger(__name__)
+
+try:
+    import rospy  # noqa: F401 — 模块级可用，但 connect() 中实际使用
+    _ROSPY_AVAILABLE = True
+except ImportError:
+    rospy = None  # type: ignore[assignment]
+    _ROSPY_AVAILABLE = False
+
+_VALID_SIDES = ("left", "right")
+
+
+class ROSPoseSource(PoseSource):
+    """通过 ROS topic 获取 Pika Sense 位姿的 PoseSource。
+
+    Args:
+        side: "left" 或 "right"，决定默认 topic 名称
+        node_name: rospy 节点名（默认 "sim_teleop_pika"）
+        pose_topic: 自定义位姿 topic（默认 /pika_pose_{l|r}）
+        gripper_topic: 自定义夹爪 topic（默认 /gripper_{l|r}/data）
+    """
+
+    def __init__(
+        self,
+        side: str,
+        node_name: str = "sim_teleop_pika",
+        pose_topic: str | None = None,
+        gripper_topic: str | None = None,
+    ):
+        if side not in _VALID_SIDES:
+            raise ValueError(f"side must be 'left' or 'right', got '{side}'")
+
+        self._side = side
+        self._node_name = node_name
+        suffix = side[0]  # "l" or "r"
+        self._pose_topic = pose_topic or f"/pika_pose_{suffix}"
+        self._gripper_topic = gripper_topic or f"/gripper_{suffix}/data"
+
+        self._position: np.ndarray | None = None
+        self._rotation: np.ndarray | None = None  # [w, x, y, z]
+        self._gripper: float | None = None
+        self._lock = threading.Lock()
+
+        self._sub_pose = None
+        self._sub_gripper = None
+        self._rospy_initialized = False
+
+    # ── PoseSource 接口 ──────────────────────────────────────────
+
+    def connect(self) -> None:
+        """初始化 rospy 节点，订阅 pose 和 gripper topic。
+
+        Raises:
+            RuntimeError: rospy 未安装或 data_msgs/geometry_msgs 缺失
+            rospy.ROSException: topic 在 timeout_s 内无消息（topic 不存在）
+        """
+        if not _ROSPY_AVAILABLE:
+            raise RuntimeError(
+                "rospy is not available. Install ROS and rospkg: pip install rospkg"
+            )
+
+        if not self._rospy_initialized:
+            rospy.init_node(self._node_name, anonymous=True)
+            self._rospy_initialized = True
+
+        try:
+            from data_msgs.msg import Gripper
+            from geometry_msgs.msg import PoseStamped
+        except ImportError as e:
+            raise RuntimeError(
+                f"ROS message package not available: {e}. "
+                "Ensure ROS environment is sourced."
+            ) from e
+
+        # 校验 topic 存在（有 publisher 在发布）
+        rospy.wait_for_message(self._pose_topic, PoseStamped, timeout=2.0)
+        rospy.wait_for_message(self._gripper_topic, Gripper, timeout=2.0)
+
+        self._sub_pose = rospy.Subscriber(
+            self._pose_topic, PoseStamped, self._pose_callback
+        )
+        self._sub_gripper = rospy.Subscriber(
+            self._gripper_topic, Gripper, self._gripper_callback
+        )
+
+        logger.info(
+            "ROSPoseSource[%s] connected: pose=%s, gripper=%s",
+            self._side,
+            self._pose_topic,
+            self._gripper_topic,
+        )
+
+    def disconnect(self) -> None:
+        """注销 subscriber，清空缓存。"""
+        if self._sub_pose is not None:
+            self._sub_pose.unregister()
+            self._sub_pose = None
+        if self._sub_gripper is not None:
+            self._sub_gripper.unregister()
+            self._sub_gripper = None
+
+        with self._lock:
+            self._position = None
+            self._rotation = None
+            self._gripper = None
+
+        logger.info("ROSPoseSource[%s] disconnected.", self._side)
+
+    def get_latest_pose(self) -> tuple[np.ndarray, np.ndarray]:
+        """返回最新位姿（非阻塞）。
+
+        Returns:
+            position: xyz, shape (3,)
+            rotation: 四元数 [w, x, y, z], shape (4,)
+
+        Raises:
+            RuntimeError: 尚未收到任何位姿数据
+        """
+        with self._lock:
+            if self._position is None or self._rotation is None:
+                raise RuntimeError("No pose data received yet")
+            return self._position.copy(), self._rotation.copy()
+
+    def get_latest_gripper(self) -> float:
+        """返回最新夹爪 distance（米，非阻塞）。
+
+        Raises:
+            RuntimeError: 尚未收到任何夹爪数据
+        """
+        with self._lock:
+            if self._gripper is None:
+                raise RuntimeError("No gripper data received yet")
+            return self._gripper
+
+    # ── ROS 回调（rospy 在独立线程中调用）────────────────────────
+
+    def _pose_callback(self, msg) -> None:
+        """PoseStamped 回调：提取 position + quaternion，转换顺序。"""
+        pos = np.array([
+            msg.pose.position.x,
+            msg.pose.position.y,
+            msg.pose.position.z,
+        ])
+        # ROS quaternion [x, y, z, w] → base [w, x, y, z]
+        rot = np.array([
+            msg.pose.orientation.w,
+            msg.pose.orientation.x,
+            msg.pose.orientation.y,
+            msg.pose.orientation.z,
+        ])
+
+        with self._lock:
+            self._position = pos
+            self._rotation = rot
+
+    def _gripper_callback(self, msg) -> None:
+        """Gripper 回调：提取 distance（米）。"""
+        with self._lock:
+            self._gripper = float(msg.distance)

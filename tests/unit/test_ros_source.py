@@ -1,0 +1,301 @@
+"""ROSPoseSource 单元测试。
+
+Mock rospy 验证订阅和缓存更新逻辑，不需要真实 ROS master。
+集成测试（@pytest.mark.requires_ros）在 tests/integration/ 中。
+"""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+import pytest
+
+from sim_teleop.pose.base import PoseSource
+from sim_teleop.pose.ros_source import ROSPoseSource
+
+# ── 辅助：构造 mock ROS 消息 ──────────────────────────────────────
+
+
+def make_pose_stamped(px, py, pz, qx, qy, qz, qw):
+    """构造一个模拟 geometry_msgs/PoseStamped 消息。
+
+    ROS 四元数顺序为 [x, y, z, w]。
+    """
+    msg = MagicMock()
+    msg.pose.position.x = px
+    msg.pose.position.y = py
+    msg.pose.position.z = pz
+    msg.pose.orientation.x = qx
+    msg.pose.orientation.y = qy
+    msg.pose.orientation.z = qz
+    msg.pose.orientation.w = qw
+    return msg
+
+
+def make_gripper_msg(distance):
+    """构造一个模拟 data_msgs/Gripper 消息。"""
+    msg = MagicMock()
+    msg.distance = distance
+    return msg
+
+
+# ── 接口合规 ─────────────────────────────────────────────────────
+
+
+def test_is_posesource():
+    """ROSPoseSource 是 PoseSource 的子类。"""
+    assert issubclass(ROSPoseSource, PoseSource)
+
+
+def test_can_instantiate():
+    """ROSPoseSource 可以被实例化。"""
+    source = ROSPoseSource(side="left")
+    assert isinstance(source, PoseSource)
+
+
+# ── Topic 名称 ────────────────────────────────────────────────────
+
+
+def test_default_topics_left():
+    """left 侧默认订阅 /pika_pose_l 和 /gripper_l/data。"""
+    source = ROSPoseSource(side="left")
+    assert source._pose_topic == "/pika_pose_l"
+    assert source._gripper_topic == "/gripper_l/data"
+
+
+def test_default_topics_right():
+    """right 侧默认订阅 /pika_pose_r 和 /gripper_r/data。"""
+    source = ROSPoseSource(side="right")
+    assert source._pose_topic == "/pika_pose_r"
+    assert source._gripper_topic == "/gripper_r/data"
+
+
+def test_custom_topics():
+    """支持自定义 topic 名称。"""
+    source = ROSPoseSource(
+        side="left",
+        pose_topic="/custom_pose",
+        gripper_topic="/custom_gripper",
+    )
+    assert source._pose_topic == "/custom_pose"
+    assert source._gripper_topic == "/custom_gripper"
+
+
+def test_invalid_side_raises():
+    """side 只接受 'left' 或 'right'。"""
+    with pytest.raises(ValueError):
+        ROSPoseSource(side="middle")
+
+
+# ── 回调：四元数转换 ──────────────────────────────────────────────
+
+
+def test_pose_callback_converts_quaternion_order():
+    """ROS [x,y,z,w] → 基类 [w,x,y,z] 转换。"""
+    source = ROSPoseSource(side="left")
+    msg = make_pose_stamped(0.1, 0.2, 0.3, qx=0.0, qy=0.0, qz=0.0, qw=1.0)
+    source._pose_callback(msg)
+
+    pos, rot = source.get_latest_pose()
+    np.testing.assert_allclose(pos, [0.1, 0.2, 0.3])
+    np.testing.assert_allclose(rot, [1.0, 0.0, 0.0, 0.0])  # [w, x, y, z]
+
+
+def test_pose_callback_non_identity_quaternion():
+    """非单位四元数的顺序转换。"""
+    source = ROSPoseSource(side="left")
+    msg = make_pose_stamped(1.0, 2.0, 3.0, qx=0.1, qy=0.2, qz=0.3, qw=0.4)
+    source._pose_callback(msg)
+
+    pos, rot = source.get_latest_pose()
+    np.testing.assert_allclose(pos, [1.0, 2.0, 3.0])
+    # [w, x, y, z] = [0.4, 0.1, 0.2, 0.3]
+    np.testing.assert_allclose(rot, [0.4, 0.1, 0.2, 0.3])
+
+
+def test_pose_callback_updates_position():
+    """位置被正确缓存。"""
+    source = ROSPoseSource(side="right")
+    msg = make_pose_stamped(0.5, -0.3, 0.8, qx=0.0, qy=0.0, qz=0.0, qw=1.0)
+    source._pose_callback(msg)
+
+    pos, _ = source.get_latest_pose()
+    np.testing.assert_allclose(pos, [0.5, -0.3, 0.8])
+
+
+# ── 回调：夹爪 ────────────────────────────────────────────────────
+
+
+def test_gripper_callback_updates_value():
+    """夹爪 distance 被正确缓存。"""
+    source = ROSPoseSource(side="left")
+    msg = make_gripper_msg(0.05)
+    source._gripper_callback(msg)
+
+    assert source.get_latest_gripper() == pytest.approx(0.05)
+
+
+def test_gripper_callback_zero():
+    """夹爪完全闭合（0.0）。"""
+    source = ROSPoseSource(side="right")
+    source._gripper_callback(make_gripper_msg(0.0))
+    assert source.get_latest_gripper() == pytest.approx(0.0)
+
+
+def test_gripper_callback_max_open():
+    """夹爪完全张开（~0.098）。"""
+    source = ROSPoseSource(side="left")
+    source._gripper_callback(make_gripper_msg(0.098))
+    assert source.get_latest_gripper() == pytest.approx(0.098)
+
+
+# ── 数据尚未到达时的行为 ──────────────────────────────────────────
+
+
+def test_get_latest_pose_before_data_raises():
+    """首次收到数据前 get_latest_pose() 抛出 RuntimeError。"""
+    source = ROSPoseSource(side="left")
+    with pytest.raises(RuntimeError, match="No pose data"):
+        source.get_latest_pose()
+
+
+def test_get_latest_gripper_before_data_raises():
+    """首次收到数据前 get_latest_gripper() 抛出 RuntimeError。"""
+    source = ROSPoseSource(side="left")
+    with pytest.raises(RuntimeError, match="No gripper data"):
+        source.get_latest_gripper()
+
+
+# ── get_latest 返回副本（防止外部修改内部缓存）────────────────────
+
+
+def test_get_latest_pose_returns_copy():
+    """get_latest_pose() 返回的数组是副本，修改不影响内部缓存。"""
+    source = ROSPoseSource(side="left")
+    source._pose_callback(make_pose_stamped(0.1, 0.2, 0.3, 0, 0, 0, 1.0))
+
+    pos, rot = source.get_latest_pose()
+    pos[0] = 999.0
+    rot[0] = 999.0
+
+    pos2, rot2 = source.get_latest_pose()
+    assert pos2[0] != 999.0
+    assert rot2[0] != 999.0
+
+
+# ── connect / disconnect ─────────────────────────────────────────
+
+
+@patch("sim_teleop.pose.ros_source.rospy")
+def test_connect_initializes_node_if_needed(mock_rospy):
+    """connect() 在 rospy 尚未初始化时调用 init_node。"""
+    mock_rospy.is_shutdown = False
+    source = ROSPoseSource(side="left")
+    source.connect()
+
+    mock_rospy.init_node.assert_called_once()
+    name_arg = mock_rospy.init_node.call_args[0][0]
+    assert "sim_teleop" in name_arg
+
+
+@patch("sim_teleop.pose.ros_source.rospy")
+def test_connect_skips_init_if_already_initialized(mock_rospy):
+    """connect() 在 rospy 已初始化时不重复调用 init_node。"""
+    mock_rospy.is_shutdown = False
+    # 模拟节点已存在
+    source = ROSPoseSource(side="left")
+    source._rospy_initialized = True
+    source.connect()
+
+    mock_rospy.init_node.assert_not_called()
+
+
+@patch("sim_teleop.pose.ros_source.rospy")
+def test_connect_subscribes_to_correct_topics(mock_rospy):
+    """connect() 订阅 pose 和 gripper 两个 topic。"""
+    mock_rospy.is_shutdown = False
+    source = ROSPoseSource(side="left")
+    source.connect()
+
+    # 检查 Subscriber 被调用两次
+    assert mock_rospy.Subscriber.call_count == 2
+    topics_called = [call.args[0] for call in mock_rospy.Subscriber.call_args_list]
+    assert "/pika_pose_l" in topics_called
+    assert "/gripper_l/data" in topics_called
+
+
+@patch("sim_teleop.pose.ros_source.rospy")
+def test_connect_validates_topic_existence(mock_rospy):
+    """connect() 调用 wait_for_message 校验 topic 存在。"""
+    mock_rospy.is_shutdown = False
+    source = ROSPoseSource(side="left")
+    source.connect()
+
+    assert mock_rospy.wait_for_message.call_count == 2
+    topics_checked = [call.args[0] for call in mock_rospy.wait_for_message.call_args_list]
+    assert "/pika_pose_l" in topics_checked
+    assert "/gripper_l/data" in topics_checked
+
+
+@patch("sim_teleop.pose.ros_source.rospy")
+def test_connect_right_side_topics(mock_rospy):
+    """right 侧 connect() 订阅 right 的 topic。"""
+    mock_rospy.is_shutdown = False
+    source = ROSPoseSource(side="right")
+    source.connect()
+
+    topics_called = [call.args[0] for call in mock_rospy.Subscriber.call_args_list]
+    assert "/pika_pose_r" in topics_called
+    assert "/gripper_r/data" in topics_called
+
+
+@patch("sim_teleop.pose.ros_source.rospy")
+def test_disconnect_unsubscribes(mock_rospy):
+    """disconnect() 注销所有 subscriber。"""
+    mock_rospy.is_shutdown = False
+    source = ROSPoseSource(side="left")
+    source.connect()
+
+    mock_sub_pose = MagicMock()
+    mock_sub_gripper = MagicMock()
+    source._sub_pose = mock_sub_pose
+    source._sub_gripper = mock_sub_gripper
+
+    source.disconnect()
+    mock_sub_pose.unregister.assert_called_once()
+    mock_sub_gripper.unregister.assert_called_once()
+
+
+@patch("sim_teleop.pose.ros_source.rospy")
+def test_connect_logs_info(mock_rospy):
+    """connect() 记录 INFO 日志。"""
+    mock_rospy.is_shutdown = False
+    source = ROSPoseSource(side="left")
+    with patch("sim_teleop.pose.ros_source.logger") as mock_logger:
+        source.connect()
+        mock_logger.info.assert_called()
+
+
+# ── 端到端模拟：回调 → 读取 ────────────────────────────────────────
+
+
+def test_full_callback_to_read_cycle():
+    """模拟完整的回调→读取周期：多个回调后读取最新值。"""
+    source = ROSPoseSource(side="left")
+
+    # 第一帧
+    source._pose_callback(make_pose_stamped(0.1, 0.0, 0.2, 0.0, 0.0, 0.0, 1.0))
+    source._gripper_callback(make_gripper_msg(0.03))
+
+    pos1, _ = source.get_latest_pose()
+    np.testing.assert_allclose(pos1, [0.1, 0.0, 0.2])
+    assert source.get_latest_gripper() == pytest.approx(0.03)
+
+    # 第二帧（覆盖）
+    source._pose_callback(make_pose_stamped(0.2, 0.1, 0.3, 0.0, 0.0, 0.0, 1.0))
+    source._gripper_callback(make_gripper_msg(0.06))
+
+    pos2, _ = source.get_latest_pose()
+    np.testing.assert_allclose(pos2, [0.2, 0.1, 0.3])
+    assert source.get_latest_gripper() == pytest.approx(0.06)
