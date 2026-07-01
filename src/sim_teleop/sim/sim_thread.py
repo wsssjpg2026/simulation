@@ -152,9 +152,7 @@ class SimThread:
 
                 if self._renderer is not None:
                     if self._renderer.should_render(self._step_count):
-                        self._last_images = self._renderer.render_all(
-                            self._data, self._step_count
-                        )
+                        self._last_images = self._renderer.render_all(self._data)
                         self._frozen_qpos = self._data.qpos.copy()
                         self._frozen_qvel = self._data.qvel.copy()
                         self._frozen_step = self._step_count

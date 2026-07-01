@@ -111,7 +111,7 @@ def _make_model_with_cameras(
 
 @pytest.fixture
 def cam_configs():
-    """三路相机配置（小分辨率以加速测试）。"""
+    """两路相机配置（小分辨率以加速测试）。"""
     return [
         CameraConfig(name="wrist_cam", mount_type="wrist", mount_body="hand",
                      width=64, height=48, fps=30),

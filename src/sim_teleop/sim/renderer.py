@@ -92,7 +92,7 @@ class CameraRenderer:
                 return True
         return False
 
-    def render_all(self, data: mujoco.MjData, step_count: int) -> dict[str, np.ndarray]:
+    def render_all(self, data: mujoco.MjData) -> dict[str, np.ndarray]:
         """从同一 mjData 状态渲染**所有**相机。
 
         始终渲染全部相机（非仅到期相机），保证所有图像严格来自同一物理状态。
@@ -100,7 +100,6 @@ class CameraRenderer:
 
         Args:
             data: MuJoCo MjData（调用者保证同一物理状态）
-            step_count: sim 线程当前步计数
 
         Returns:
             相机名 → 图像数组字典
@@ -117,7 +116,7 @@ class CameraRenderer:
         return {name: img for name, img in self._last_images.items()}
 
     def close(self) -> None:
-        """释放渲染器 GL 上下文，允许后续 start() 重新初始化。"""
+        """释放渲染器 GL 上下文，允许后续首次 render 时重新初始化。"""
         for renderer in self._renderers.values():
             renderer.close()
         self._renderers.clear()
