@@ -9,13 +9,11 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
 import mujoco
 
 from sim_teleop.cameras.injector import CameraConfig, inject_cameras
-
-TEST_ARM = str(Path(__file__).parent.parent / "assets" / "test_arm_6dof.xml")
+from tests.helpers import TEST_ARM_XML as TEST_ARM
 
 
 def _make_worldbody_with_arm() -> ET.Element:

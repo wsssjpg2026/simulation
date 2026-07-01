@@ -4,22 +4,16 @@
 使用真实线程和 MuJoCo 物理仿真，属集成级测试。
 """
 
-import sys
 import time
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import mujoco
 import numpy as np
 import pytest
-from conftest import make_model_with_cameras
 
 from sim_teleop.cameras.injector import CameraConfig
 from sim_teleop.sim.renderer import CameraRenderer
 from sim_teleop.sim.sim_thread import SimThread
-
-TEST_ARM_XML = str(Path(__file__).parent.parent / "assets" / "test_arm_6dof.xml")
+from tests.helpers import TEST_ARM_XML, make_model_with_cameras
 
 
 @pytest.fixture
@@ -119,6 +113,7 @@ def sim_with_cameras(cam_configs):
     sim.start()
     yield sim
     sim.stop()
+    renderer.close()
 
 
 @pytest.mark.integration

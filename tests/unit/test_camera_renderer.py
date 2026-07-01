@@ -7,15 +7,9 @@ CameraRenderer 的构造和 should_render/shapes 属性不触发 GL，
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
-from conftest import make_model_with_cameras
-
 from sim_teleop.cameras.injector import CameraConfig
 from sim_teleop.sim.renderer import CameraRenderer
+from tests.helpers import make_model_with_cameras
 
 
 class TestShouldRenderSingleCamera:

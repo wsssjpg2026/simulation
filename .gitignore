@@ -1,6 +1,6 @@
 reference/
-asset/
-assets/
+/asset/
+/assets/
 
 # 运行时产物
 data/

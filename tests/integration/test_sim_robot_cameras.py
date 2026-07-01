@@ -6,13 +6,11 @@ observation_features 包含相机 shape、get_observation 返回图像。
 """
 
 import time
-from pathlib import Path
 
 import pytest
 
 from sim_teleop.robots.sim_robot import SimRobot
-
-TEST_ARM_XML = str(Path(__file__).parent.parent / "assets" / "test_arm_6dof.xml")
+from tests.helpers import TEST_ARM_XML
 
 
 @pytest.fixture

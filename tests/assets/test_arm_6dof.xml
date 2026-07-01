@@ -1,0 +1,73 @@
+<!-- 简单 6DOF 测试机械臂。
+
+用于 tracer bullet 集成测试和 IK 精度验证。不对应任何真实机械臂。
+结构：base(joint_z) → shoulder(joint_y) → upper_arm → elbow(joint_y)
+     → forearm → wrist1(joint_x) → wrist2(joint_y) → wrist3(joint_x)
+     → hand → TCP site
+
+所有关节有 position actuator，末端有名为 "tcp" 的 site。
+-->
+<mujoco model="test_arm_6dof">
+  <option timestep="0.002" gravity="0 0 0"/>
+
+  <compiler angle="radian" coordinate="local"/>
+
+  <default>
+    <joint type="hinge" damping="10.0" limited="true"/>
+    <geom type="capsule" rgba="0.5 0.5 0.7 1" mass="1.0"/>
+    <position kp="20" kv="5"/>
+  </default>
+
+  <worldbody>
+    <light pos="0 0 3" dir="0 0 -1"/>
+
+    <!-- 底座 -->
+    <body name="base" pos="0 0 0">
+      <geom type="cylinder" size="0.08 0.02" rgba="0.3 0.3 0.3 1"/>
+
+      <body name="link1" pos="0 0 0.02">
+        <joint name="joint1" axis="0 0 1" range="-3.14 3.14"/>
+        <geom fromto="0 0 0 0 0 0.1" size="0.025"/>
+
+        <body name="link2" pos="0 0 0.1">
+          <joint name="joint2" axis="0 1 0" range="-1.57 1.57"/>
+          <geom fromto="0 0 0 0 0 0.15" size="0.025"/>
+
+          <body name="link3" pos="0 0 0.15">
+            <joint name="joint3" axis="0 1 0" range="-1.57 1.57"/>
+            <geom fromto="0 0 0 0 0 0.15" size="0.022"/>
+
+            <body name="link4" pos="0 0 0.15">
+              <joint name="joint4" axis="1 0 0" range="-3.14 3.14"/>
+              <geom fromto="0 0 0 0 0 0.08" size="0.02"/>
+
+              <body name="link5" pos="0 0 0.08">
+                <joint name="joint5" axis="0 1 0" range="-3.14 3.14"/>
+                <geom fromto="0 0 0 0 0 0.06" size="0.018"/>
+
+                <body name="link6" pos="0 0 0.06">
+                  <joint name="joint6" axis="1 0 0" range="-3.14 3.14"/>
+                  <geom fromto="0 0 0 0 0 0.04" size="0.016"/>
+
+                  <body name="hand" pos="0 0 0.04">
+                    <geom type="sphere" size="0.02" rgba="0.7 0.7 0.3 1"/>
+                    <site name="tcp" pos="0 0 0.03" size="0.01"/>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <position name="act1" joint="joint1"/>
+    <position name="act2" joint="joint2"/>
+    <position name="act3" joint="joint3"/>
+    <position name="act4" joint="joint4"/>
+    <position name="act5" joint="joint5"/>
+    <position name="act6" joint="joint6"/>
+  </actuator>
+</mujoco>
