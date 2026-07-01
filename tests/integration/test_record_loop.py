@@ -505,3 +505,32 @@ class TestSimRecordWithEventTrigger:
             )
 
             assert dataset.meta.total_episodes == 2
+
+    def test_end_delay_s_buffers_extra_frames(self, pipeline):
+        """end_delay_s > 0 时，'end' 信号后继续录制缓冲帧再停止。"""
+        robot, teleop = pipeline
+
+        # start → 3 帧 → end → (缓冲期间若干帧) → 自然停止
+        # 用足够多的 None 事件让缓冲帧录制后自然结束
+        events = ["start"] + [None] * 3 + ["end"] + [None] * 50
+        trigger = MockEventTrigger(events, end_delay_s=0.5)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = os.path.join(tmpdir, "dataset")
+            features = build_features_dict(
+                robot.observation_features, robot.action_features
+            )
+            dataset = LeRobotDataset.create(
+                repo_id="test/end_buffer",
+                fps=30, features=features, root=root, use_videos=False,
+            )
+
+            sim_record(
+                robot, teleop, dataset=dataset, fps=30,
+                n_episodes=1, event_trigger=trigger,
+            )
+
+            # 3 帧（'end' 前）+ 缓冲帧（0.5s ≈ 15 帧 @30fps）
+            assert dataset.meta.total_frames > 3, (
+                "end_delay_s=0.5 应录制额外缓冲帧"
+            )

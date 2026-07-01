@@ -83,7 +83,8 @@ src/sim_teleop/
 ├── events/                           # EventTrigger 抽象层
 │   ├── __init__.py
 │   ├── base.py                       # EventTrigger ABC: poll -> start/end/stop/None, 延迟+确认
-│   └── keyboard_trigger.py           # KeyboardEventTrigger: LeRobot 原生键盘
+│   ├── keyboard_trigger.py           # KeyboardEventTrigger: 包装 LeRobot 原生键盘监听
+│   └── mock_trigger.py               # MockEventTrigger: 测试用, 回放预录事件序列
 │
 ├── record/                           # 自定义 record_loop
 │   ├── __init__.py

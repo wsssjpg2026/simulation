@@ -244,6 +244,8 @@ def _record_episode_events(
     - 'stop' → 立即返回 True
     - 'end' → 记录结束时刻，继续录制 end_delay_s 秒后返回 False
     - None → 继续录制
+
+    end_delay_s=0 时收到 'end' 后不再录制额外帧。
     """
     end_time: float | None = None
     frame_idx = 0
@@ -261,12 +263,7 @@ def _record_episode_events(
                 trigger.end_delay_s,
             )
 
-        _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
-
-        frame_idx += 1
-        if frame_idx % 30 == 0:
-            logger.info("Episode %d: frame %d", episode_idx + 1, frame_idx)
-
+        # 检查缓冲是否结束（在录制帧之前，避免 off-by-one）
         if end_time is not None:
             elapsed_since_end = time.perf_counter() - end_time
             if elapsed_since_end >= trigger.end_delay_s:
@@ -275,6 +272,17 @@ def _record_episode_events(
                     episode_idx + 1, frame_idx,
                 )
                 return False
+
+        _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
+
+        frame_idx += 1
+        if frame_idx % 30 == 0:
+            elapsed = time.perf_counter() - loop_start
+            actual_fps = 1.0 / max(elapsed, 1e-6)
+            logger.info(
+                "Episode %d: frame %d (%.1f Hz)",
+                episode_idx + 1, frame_idx, actual_fps,
+            )
 
         elapsed = time.perf_counter() - loop_start
         sleep_time = frame_dt - elapsed

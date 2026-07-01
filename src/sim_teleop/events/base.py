@@ -26,7 +26,7 @@ class EventTrigger(ABC):
     倒计时和确认逻辑由具体方法提供（所有实现共享）。
 
     实现包括：
-    - KeyboardEventTrigger：包装 pynput 键盘监听
+    - KeyboardEventTrigger：包装 LeRobot 原生键盘监听
     - MockEventTrigger：测试用，回放预录事件序列
     - 后续：手势触发、语音触发等
 

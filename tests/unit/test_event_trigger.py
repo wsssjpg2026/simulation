@@ -195,13 +195,31 @@ class TestMockEventTrigger:
 
 
 class TestKeyboardEventTrigger:
-    """KeyboardEventTrigger 基本行为（headless 安全）。"""
+    """KeyboardEventTrigger 基本行为。
+
+    用 mock init_keyboard_listener 替代真实 pynput 监听器，
+    验证 events dict → poll() 的映射逻辑。
+    """
+
+    @staticmethod
+    def _mock_listener(events_dict):
+        """返回假的 (listener, events) 对，模拟 init_keyboard_listener。"""
+
+        class FakeListener:
+            def stop(self):
+                pass
+
+        return FakeListener(), events_dict
 
     def test_is_event_trigger(self):
         assert issubclass(KeyboardEventTrigger, EventTrigger)
 
-    def test_poll_returns_none_initially(self):
+    @patch("sim_teleop.events.keyboard_trigger.init_keyboard_listener")
+    def test_poll_returns_none_initially(self, mock_init):
         """刚 connect 后无按键时 poll() 返回 None。"""
+        mock_init.return_value = self._mock_listener(
+            {"exit_early": False, "rerecord_episode": False, "stop_recording": False}
+        )
         trigger = KeyboardEventTrigger()
         trigger.connect()
         try:
@@ -209,16 +227,46 @@ class TestKeyboardEventTrigger:
         finally:
             trigger.disconnect()
 
-    def test_disconnect_clears_pending(self):
-        """disconnect 后 pending 队列被清空。"""
+    @patch("sim_teleop.events.keyboard_trigger.init_keyboard_listener")
+    def test_exit_early_maps_to_end(self, mock_init):
+        """LeRobot exit_early → 'end'。"""
+        events = {"exit_early": True, "rerecord_episode": False, "stop_recording": False}
+        mock_init.return_value = self._mock_listener(events)
         trigger = KeyboardEventTrigger()
         trigger.connect()
-        trigger._pending.append("start")
+        assert trigger.poll() == "end"
+        # flag 被消费后再次 poll 返回 None
+        assert trigger.poll() is None
         trigger.disconnect()
-        assert trigger.poll() is None
 
-    def test_headless_fallback(self):
-        """pynput 不可用时优雅降级。"""
+    @patch("sim_teleop.events.keyboard_trigger.init_keyboard_listener")
+    def test_rerecord_maps_to_start(self, mock_init):
+        """LeRobot rerecord_episode → 'start'。"""
+        events = {"exit_early": True, "rerecord_episode": True, "stop_recording": False}
+        mock_init.return_value = self._mock_listener(events)
         trigger = KeyboardEventTrigger()
-        trigger._headless = True
+        trigger.connect()
+        assert trigger.poll() == "start"
+        trigger.disconnect()
+
+    @patch("sim_teleop.events.keyboard_trigger.init_keyboard_listener")
+    def test_stop_maps_to_stop(self, mock_init):
+        """LeRobot stop_recording → 'stop'（优先级最高）。"""
+        events = {"exit_early": True, "rerecord_episode": True, "stop_recording": True}
+        mock_init.return_value = self._mock_listener(events)
+        trigger = KeyboardEventTrigger()
+        trigger.connect()
+        assert trigger.poll() == "stop"
+        trigger.disconnect()
+
+    @patch("sim_teleop.events.keyboard_trigger.init_keyboard_listener")
+    def test_headless_fallback(self, mock_init):
+        """listener=None（headless）时优雅降级。"""
+        mock_init.return_value = (
+            None,
+            {"exit_early": False, "rerecord_episode": False, "stop_recording": False},
+        )
+        trigger = KeyboardEventTrigger()
+        trigger.connect()
         assert trigger.poll() is None
+        trigger.disconnect()
