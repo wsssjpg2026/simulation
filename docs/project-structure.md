@@ -128,6 +128,8 @@ tests/
     ├── test_sim_robot_cameras.py     # SimRobot 相机观测: EGL 渲染端到端
     ├── test_record_loop.py           # 完整录制流程: record→add_frame→save_episode
     └── test_cross_brand.py           # L3 验证: 同 mock 数据, 不同 MJCF 配置
+└── assets/                          # 测试用 MJCF fixture
+    └── test_arm_6dof.xml             # 6DOF 单臂测试模型
 ```
 
 ## 文件放置规则

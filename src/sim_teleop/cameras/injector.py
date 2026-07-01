@@ -102,12 +102,12 @@ def _make_camera_element(cam: CameraConfig) -> ET.Element:
 def _inject_wrist_camera(worldbody: ET.Element, cam: CameraConfig) -> None:
     """将 wrist 相机注入为 mount_body 的子元素。"""
     if cam.mount_body is None:
-        logger.error("Wrist camera '%s' has no mount_body, skipping", cam.name)
+        logger.warning("Wrist camera '%s' has no mount_body, skipping", cam.name)
         return
 
     target_body = _find_body(worldbody, cam.mount_body)
     if target_body is None:
-        logger.error(
+        logger.warning(
             "Camera '%s': mount_body '%s' not found in scene, skipping",
             cam.name,
             cam.mount_body,
