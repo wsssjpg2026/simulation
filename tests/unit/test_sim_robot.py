@@ -325,6 +325,7 @@ class TestReset:
         scene_robot.reset()
         elapsed = time.perf_counter() - start
         assert elapsed >= 0.25, f"reset took only {elapsed:.3f}s, config duration_s=0.3"
+        assert elapsed < 1.0, f"reset took {elapsed:.3f}s, may be hanging"
 
     def test_reset_without_objects(self, robot):
         """没有物体的场景也能 reset（直连 MJCF 模式）。"""

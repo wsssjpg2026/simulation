@@ -263,29 +263,7 @@ class TestMultiEpisodeReset:
         robot.disconnect()
 
     def test_multi_episode_completes_all_episodes(self, scene_robot_with_objects):
-        """多 episode 录制完成全部 episode（每个 episode 各录 n_frames 帧）。"""
-        teleop = PikaSenseTeleoperator(MockPoseSource(_make_trajectory(20)))
-        teleop.connect()
-
-        try:
-            sim_record(
-                scene_robot_with_objects,
-                teleop,
-                dataset=None,
-                fps=50,
-                n_frames=5,
-                n_episodes=2,
-            )
-        finally:
-            teleop.disconnect()
-
-        # reset 后臂关节应回到 home
-        obs = scene_robot_with_objects.get_observation()
-        for key, val in obs.items():
-            assert abs(val) < 0.1, f"{key} not near home after multi-episode: {val}"
-
-    def test_arm_returns_home_between_episodes(self, scene_robot_with_objects):
-        """Episode 间机械臂归位：ep2 开始时关节角度接近 home。"""
+        """多 episode 录制完成全部 episode，reset 后臂关节回到 home。"""
         teleop = PikaSenseTeleoperator(MockPoseSource(_make_trajectory(20)))
         teleop.connect()
 
@@ -306,14 +284,22 @@ class TestMultiEpisodeReset:
             assert abs(val) < 0.1, f"{key} not near home after multi-episode: {val}"
 
     def test_object_position_reset_between_episodes(self, scene_robot_with_objects):
-        """Episode 间物体回到初始位置。"""
-        model = scene_robot_with_objects._model
-        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "test_cube")
-        adr = model.jnt_qposadr[jid]
+        """AC #6: Episode 间物体回到初始位置（先扰动再验证重置）。
 
+        在 episode 1 结束后手动移动物体到远离初始位置处，
+        然后运行 episode 2（触发 robot.reset()），
+        验证物体被重置回 YAML 配置的初始位置。
+        """
+        model = scene_robot_with_objects._model
+        bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "test_cube")
+        jnt_adr = model.body_jntadr[bid]
+        qpos_adr = model.jnt_qposadr[jnt_adr]
+
+        initial_pos = np.array([0.3, 0.0, 0.8])
+
+        # Episode 1
         teleop = PikaSenseTeleoperator(MockPoseSource(_make_trajectory(20)))
         teleop.connect()
-
         try:
             sim_record(
                 scene_robot_with_objects,
@@ -321,14 +307,42 @@ class TestMultiEpisodeReset:
                 dataset=None,
                 fps=50,
                 n_frames=5,
-                n_episodes=2,
+                n_episodes=1,
             )
         finally:
             teleop.disconnect()
 
+        # 扰动物体到远离初始位置
+        snap = scene_robot_with_objects._sim_thread.get_snapshot()
+        displaced = snap.qpos.copy()
+        displaced[qpos_adr:qpos_adr + 3] = [0.8, 0.5, 0.3]
+        scene_robot_with_objects._sim_thread.reset_state(displaced)
+
+        # 验证扰动确实生效
+        snap = scene_robot_with_objects._sim_thread.get_snapshot()
+        assert np.linalg.norm(snap.qpos[qpos_adr:qpos_adr + 3] - initial_pos) > 0.3, (
+            "扰动未生效——物体仍在初始位置"
+        )
+
+        # Episode 2（episode_idx > 0 触发 robot.reset()）
+        teleop2 = PikaSenseTeleoperator(MockPoseSource(_make_trajectory(20)))
+        teleop2.connect()
+        try:
+            sim_record(
+                scene_robot_with_objects,
+                teleop2,
+                dataset=None,
+                fps=50,
+                n_frames=5,
+                n_episodes=2,
+            )
+        finally:
+            teleop2.disconnect()
+
+        # 验证物体被重置回初始位置
         snap = scene_robot_with_objects._sim_thread.get_snapshot()
         np.testing.assert_allclose(
-            snap.qpos[adr:adr + 3], [0.3, 0.0, 0.8], atol=1e-2
+            snap.qpos[qpos_adr:qpos_adr + 3], initial_pos, atol=1e-2
         )
 
     def test_multi_episode_dataset_has_episodes(self, scene_robot_with_objects, tmp_path):
