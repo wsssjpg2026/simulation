@@ -95,7 +95,7 @@ class SimRobot:
     # ── LeRobot Robot 接口 ────────────────────────────────────────
 
     @property
-    def observation_features(self) -> dict:
+    def observation_features(self) -> dict[str, float | tuple[int, int, int]]:
         features = {f"{name}.pos": float for name in self._joint_names}
         for cam_name, shape in self._camera_shapes.items():
             features[cam_name] = shape

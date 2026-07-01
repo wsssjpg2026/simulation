@@ -48,40 +48,37 @@ def scene_config_with_cameras():
     }
 
 
+@pytest.fixture
+def robot_with_cameras(scene_config_with_cameras):
+    """已连接的带相机 SimRobot，测试结束后自动断开。"""
+    robot = SimRobot(scene_config=scene_config_with_cameras)
+    robot.connect()
+    yield robot
+    robot.disconnect()
+
+
 @pytest.mark.integration
 class TestCameraObservation:
     """SimRobot 相机观测功能（Issue 004）。"""
 
-    def test_observation_features_includes_camera_shapes(self, scene_config_with_cameras):
-        robot = SimRobot(scene_config=scene_config_with_cameras)
-        robot.connect()
-        features = robot.observation_features
+    def test_observation_features_includes_camera_shapes(self, robot_with_cameras):
+        features = robot_with_cameras.observation_features
         assert features["wrist_cam"] == (48, 64, 3)
         assert features["external"] == (48, 64, 3)
-        robot.disconnect()
 
-    def test_observation_features_still_has_joints(self, scene_config_with_cameras):
-        robot = SimRobot(scene_config=scene_config_with_cameras)
-        robot.connect()
-        features = robot.observation_features
+    def test_observation_features_still_has_joints(self, robot_with_cameras):
+        features = robot_with_cameras.observation_features
         assert features["joint1.pos"] is float
         assert features["joint6.pos"] is float
-        robot.disconnect()
 
-    def test_get_observation_returns_camera_names(self, scene_config_with_cameras):
-        robot = SimRobot(scene_config=scene_config_with_cameras)
-        robot.connect()
+    def test_get_observation_returns_camera_names(self, robot_with_cameras):
         time.sleep(0.2)
-        obs = robot.get_observation()
+        obs = robot_with_cameras.get_observation()
         assert "wrist_cam" in obs
         assert "external" in obs
-        robot.disconnect()
 
-    def test_get_observation_images_have_correct_shape(self, scene_config_with_cameras):
-        robot = SimRobot(scene_config=scene_config_with_cameras)
-        robot.connect()
+    def test_get_observation_images_have_correct_shape(self, robot_with_cameras):
         time.sleep(0.2)
-        obs = robot.get_observation()
+        obs = robot_with_cameras.get_observation()
         assert obs["wrist_cam"].shape == (48, 64, 3)
         assert obs["external"].shape == (48, 64, 3)
-        robot.disconnect()

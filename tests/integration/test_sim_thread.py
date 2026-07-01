@@ -4,15 +4,18 @@
 使用真实线程和 MuJoCo 物理仿真，属集成级测试。
 """
 
+import sys
 import time
-import xml.etree.ElementTree as ET
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import mujoco
 import numpy as np
 import pytest
+from conftest import make_model_with_cameras
 
-from sim_teleop.cameras.injector import CameraConfig, inject_cameras
+from sim_teleop.cameras.injector import CameraConfig
 from sim_teleop.sim.renderer import CameraRenderer
 from sim_teleop.sim.sim_thread import SimThread
 
@@ -96,19 +99,6 @@ class TestTargetResponse:
 # ── 相机同步渲染测试 (Issue 004) ──────────────────────────────────────
 
 
-def _make_model_with_cameras(
-    cameras: list[CameraConfig],
-) -> mujoco.MjModel:
-    """从 test_arm_6dof.xml 注入相机后编译返回 MjModel。"""
-    tree = ET.parse(TEST_ARM_XML)
-    root = tree.getroot()
-    wb = root.find("worldbody")
-    assert wb is not None
-    inject_cameras(wb, cameras)
-    xml_str = ET.tostring(root, encoding="unicode")
-    return mujoco.MjModel.from_xml_string(xml_str)
-
-
 @pytest.fixture
 def cam_configs():
     """两路相机配置（小分辨率以加速测试）。"""
@@ -123,7 +113,7 @@ def cam_configs():
 @pytest.fixture
 def sim_with_cameras(cam_configs):
     """带相机的 SimThread。"""
-    model = _make_model_with_cameras(cam_configs)
+    model = make_model_with_cameras(cam_configs)
     renderer = CameraRenderer(model, cam_configs, sim_freq=500.0)
     sim = SimThread(model, sim_freq=500.0, renderer=renderer)
     sim.start()
@@ -159,26 +149,30 @@ class TestSnapshotWithCameras:
 
 @pytest.mark.integration
 class TestTimeSynchronization:
-    def test_frozen_qpos_matches_images_not_live(self, sim_with_cameras):
-        """qpos 和图像严格来自同一渲染步，不是实时物理步（ADR-0004）。
+    def test_frozen_qpos_lags_live_during_motion(self, sim_with_cameras):
+        """冻结的 qpos 在臂运动时滞后于实时物理状态（ADR-0004）。
 
-        策略：移动机械臂后立即取两次快照（间隔极短）。如果 qpos 冻结对正确，
-        则两次快照的 qpos 相同（都来自同一个渲染步），即使实时物理状态
-        在两次调用之间已改变。如果 qpos 是实时值（错误的实现），则两次
-        qpos 会不同。
+        降频期间（两次渲染之间），frozen qpos 保持上一次渲染步的值，
+        而 data.qpos（实时物理状态）继续前进。两者应不同。
+
+        非渲染步概率 16/17 ≈ 94%，多次取样确保命中非渲染步。
         """
         time.sleep(0.2)
-        # 移动到新位置，让 qpos 开始变化
-        target = np.array([0.0, 0.3, -0.3, 0.0, 0.0, 0.0])
+
+        target = np.array([0.0, 0.5, -0.5, 0.0, 0.0, 0.0])
         sim_with_cameras.set_target_qpos(target)
 
-        # 连续两次快照——间隔极短，渲染步尚未到来
-        snap1 = sim_with_cameras.get_snapshot()
-        snap2 = sim_with_cameras.get_snapshot()
+        found_difference = False
+        for _ in range(10):
+            time.sleep(0.01)
+            snap = sim_with_cameras.get_snapshot()
+            live = sim_with_cameras.data.qpos.copy()
+            if not np.allclose(snap.qpos[:6], live[:6]):
+                found_difference = True
+                break
 
-        # qpos 应该是冻结值：两次相同（来自同一渲染步）
-        assert np.allclose(snap1.qpos, snap2.qpos), (
-            "两次连续快照的 qpos 不同——qpos 可能取了实时值而非冻结值"
+        assert found_difference, (
+            "frozen qpos 始终等于 live qpos——冻结机制可能未生效"
         )
 
     def test_no_renderer_freezes_every_step(self, sim_thread):

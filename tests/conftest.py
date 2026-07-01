@@ -4,12 +4,33 @@ from __future__ import annotations
 
 import os
 
+# 必须在 mujoco 导入前设置 EGL 后端，否则渲染初始化会选择 GLX 并失败
 os.environ.setdefault("MUJOCO_GL", "egl")
 
-import numpy as np
-import pytest
+import xml.etree.ElementTree as ET  # noqa: E402
+from pathlib import Path  # noqa: E402
 
-from sim_teleop.pose.mock_source import MockPoseSource
+import mujoco  # noqa: E402
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+from sim_teleop.cameras.injector import CameraConfig, inject_cameras  # noqa: E402
+from sim_teleop.pose.mock_source import MockPoseSource  # noqa: E402
+
+TEST_ARM_XML = str(Path(__file__).parent / "assets" / "test_arm_6dof.xml")
+
+
+def make_model_with_cameras(cameras: list[CameraConfig]) -> mujoco.MjModel:
+    """从 test_arm_6dof.xml 注入相机后编译返回 MjModel。
+
+    共享辅助函数，供 unit 和 integration 测试使用。
+    """
+    tree = ET.parse(TEST_ARM_XML)
+    root = tree.getroot()
+    wb = root.find("worldbody")
+    assert wb is not None
+    inject_cameras(wb, cameras)
+    return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
 
 
 def _make_mock_trajectory(n_frames=20):
