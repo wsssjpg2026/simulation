@@ -104,14 +104,32 @@ class ROSPoseSource(PoseSource):
             raise RuntimeError(msg) from e
 
         # 校验 topic 存在（有 publisher 在发布），同时预热缓存
-        pose_msg = rospy.wait_for_message(
-            self._pose_topic, PoseStamped, timeout=self._connect_timeout_s
-        )
+        try:
+            pose_msg = rospy.wait_for_message(
+                self._pose_topic, PoseStamped, timeout=self._connect_timeout_s
+            )
+        except rospy.ROSException:
+            logger.error(
+                "ROSPoseSource[%s] timed out waiting for pose on %s",
+                self._side,
+                self._pose_topic,
+            )
+            raise
+
         self._pose_callback(pose_msg)
 
-        gripper_msg = rospy.wait_for_message(
-            self._gripper_topic, Gripper, timeout=self._connect_timeout_s
-        )
+        try:
+            gripper_msg = rospy.wait_for_message(
+                self._gripper_topic, Gripper, timeout=self._connect_timeout_s
+            )
+        except rospy.ROSException:
+            logger.error(
+                "ROSPoseSource[%s] timed out waiting for gripper on %s",
+                self._side,
+                self._gripper_topic,
+            )
+            raise
+
         self._gripper_callback(gripper_msg)
 
         self._sub_pose = rospy.Subscriber(
@@ -176,18 +194,22 @@ class ROSPoseSource(PoseSource):
 
     def _pose_callback(self, msg) -> None:
         """PoseStamped 回调：提取 position + quaternion，转换顺序。"""
-        pos = np.array([
-            msg.pose.position.x,
-            msg.pose.position.y,
-            msg.pose.position.z,
-        ])
-        # ROS quaternion [x, y, z, w] → base [w, x, y, z]
-        rot = np.array([
-            msg.pose.orientation.w,
-            msg.pose.orientation.x,
-            msg.pose.orientation.y,
-            msg.pose.orientation.z,
-        ])
+        try:
+            pos = np.array([
+                msg.pose.position.x,
+                msg.pose.position.y,
+                msg.pose.position.z,
+            ])
+            # ROS quaternion [x, y, z, w] → base [w, x, y, z]
+            rot = np.array([
+                msg.pose.orientation.w,
+                msg.pose.orientation.x,
+                msg.pose.orientation.y,
+                msg.pose.orientation.z,
+            ])
+        except (AttributeError, TypeError) as e:
+            logger.warning("ROSPoseSource[%s] malformed pose message: %s", self._side, e)
+            return
 
         with self._lock:
             self._position = pos
@@ -200,7 +222,13 @@ class ROSPoseSource(PoseSource):
 
     def _gripper_callback(self, msg) -> None:
         """Gripper 回调：提取 distance（米）。"""
-        value = float(msg.distance)
+        try:
+            value = float(msg.distance)
+        except (AttributeError, TypeError, ValueError) as e:
+            logger.warning(
+                "ROSPoseSource[%s] malformed gripper message: %s", self._side, e
+            )
+            return
 
         with self._lock:
             self._gripper = value

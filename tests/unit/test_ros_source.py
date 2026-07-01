@@ -41,20 +41,6 @@ def make_gripper_msg(distance):
     return msg
 
 
-def _patched_connect():
-    """返回一个 context manager，patch rospy 使 connect() 可在无 ROS 下运行。
-
-    wait_for_message 返回 mock 消息以预热缓存。
-    """
-    mock_rospy = MagicMock()
-    mock_rospy.wait_for_message.side_effect = lambda topic, msg_type, timeout: (
-        make_pose_stamped(0.1, 0.0, 0.2, 0, 0, 0, 1.0)
-        if "pika_pose" in topic
-        else make_gripper_msg(0.05)
-    )
-    return patch("sim_teleop.pose.ros_source.rospy", mock_rospy), mock_rospy
-
-
 # ── 接口合规 ─────────────────────────────────────────────────────
 
 
