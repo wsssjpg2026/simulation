@@ -96,6 +96,8 @@ def sim_record(
     frame_dt = 1.0 / fps
 
     for episode_idx in range(n_episodes):
+        logger.info("Episode %d/%d started", episode_idx + 1, n_episodes)
+
         if episode_idx > 0:
             if hasattr(robot, "reset"):
                 robot.reset()

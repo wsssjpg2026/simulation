@@ -280,11 +280,13 @@ class TestCtrlMappingWithFreeJoints:
         assert sim_with_object.model.nq == 8
         assert sim_with_object.model.nu == 1
 
-    def test_sim_runs_without_crash(self, sim_with_object):
-        """nq > nu 时仿真线程正常运行。"""
+    def test_sim_advances_with_free_joint_model(self, sim_with_object):
+        """nq > nu 时仿真线程正常运行并推进 step_count。"""
+        snap1 = sim_with_object.get_snapshot()
         time.sleep(0.1)
-        snap = sim_with_object.get_snapshot()
-        assert snap.qpos.shape == (8,)
+        snap2 = sim_with_object.get_snapshot()
+        assert snap2.qpos.shape == (8,)
+        assert snap2.step_count > snap1.step_count, "sim thread did not advance"
 
     def test_set_target_moves_arm_only(self, sim_with_object):
         """set_target_qpos 只影响 actuated joint，不碰 free joint DOF。

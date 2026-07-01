@@ -238,8 +238,13 @@ class TestReset:
         yield robot
         robot.disconnect()
 
-    def test_reset_does_not_crash(self, scene_robot):
+    def test_reset_returns_arms_to_initial_state(self, scene_robot):
+        """reset 后臂关节和物体都回到初始状态。"""
         scene_robot.reset(duration_s=0.2)
+
+        obs = scene_robot.get_observation()
+        for key, val in obs.items():
+            assert abs(val) < 0.1, f"{key} not near zero after reset: {val}"
 
     def test_reset_zeros_arm_joints(self, scene_robot):
         """reset 后机械臂关节回到 home_qpos（零位）。"""
@@ -293,16 +298,26 @@ class TestReset:
         np.testing.assert_allclose(snap.qvel[:6], 0.0, atol=0.1)
 
     def test_reset_relocks_t_zero(self, scene_robot):
-        """reset 后 T_zero 被重新锁定。"""
+        """reset 后 T_zero 反映归位后的 TCP 位姿（与运动中不同）。"""
+        # 用非零 ΔT 驱动臂运动，等待 sim thread 步进
         scene_robot.send_action({
-            "delta_pos": np.array([0.0, 0.0, 0.0]),
+            "delta_pos": np.array([0.05, 0.02, 0.01]),
             "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]),
             "gripper": 0.5,
         })
+        time.sleep(0.3)
 
-        scene_robot.reset(duration_s=0.2)
+        # 运动中重新锁定 T_zero 到当前（偏移后）位姿
+        scene_robot.reset_reference()
+        t_zero_before = scene_robot._T_zero.copy()
+
+        # reset 归位后 T_zero 应反映 home 位姿
+        scene_robot.reset(duration_s=0.3)
 
         assert scene_robot._T_zero is not None
+        assert not np.allclose(scene_robot._T_zero, t_zero_before), (
+            "T_zero 未被重新计算——reset 后应反映归位后的 TCP 位姿"
+        )
 
     def test_reset_uses_config_duration(self, scene_robot):
         """不传 duration_s 时使用 YAML 配置中的 reset.duration_s。"""

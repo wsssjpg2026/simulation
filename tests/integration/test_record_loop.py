@@ -262,8 +262,8 @@ class TestMultiEpisodeReset:
         yield robot
         robot.disconnect()
 
-    def test_multi_episode_does_not_crash(self, scene_robot_with_objects):
-        """多 episode 录制不崩溃。"""
+    def test_multi_episode_completes_all_episodes(self, scene_robot_with_objects):
+        """多 episode 录制完成全部 episode（每个 episode 各录 n_frames 帧）。"""
         teleop = PikaSenseTeleoperator(MockPoseSource(_make_trajectory(20)))
         teleop.connect()
 
@@ -278,6 +278,11 @@ class TestMultiEpisodeReset:
             )
         finally:
             teleop.disconnect()
+
+        # reset 后臂关节应回到 home
+        obs = scene_robot_with_objects.get_observation()
+        for key, val in obs.items():
+            assert abs(val) < 0.1, f"{key} not near home after multi-episode: {val}"
 
     def test_arm_returns_home_between_episodes(self, scene_robot_with_objects):
         """Episode 间机械臂归位：ep2 开始时关节角度接近 home。"""

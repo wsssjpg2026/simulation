@@ -244,3 +244,116 @@ class TestMeshObjectInScene:
         assert 'mesh="test_gear"' in scene_xml
         assert "<mesh" in asset_xml
         assert 'file="test_gear.stl"' in asset_xml
+
+
+class TestObjectPlacementVerification:
+    """AC #5: 验证场景构建后物体的数量、位置和几何类型。"""
+
+    def test_object_count_matches_config(self):
+        """配置 N 个物体时，场景中恰好有 N 个对应 body。"""
+        cfg = _make_dual_config(with_objects=True)
+        cfg["scene"]["objects"] = [
+            {"name": "cube_a", "type": "box", "size": [0.04, 0.04, 0.04], "pos": [0.3, -0.1, 0.8]},
+            {"name": "cube_b", "type": "box", "size": [0.04, 0.04, 0.04], "pos": [0.3, 0.1, 0.8]},
+            {"name": "ball_c", "type": "sphere", "size": [0.03], "pos": [0.4, 0.0, 0.8]},
+        ]
+        builder = SceneBuilder(cfg)
+        model, _ = builder.build()
+
+        for name in ("cube_a", "cube_b", "ball_c"):
+            bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name)
+            assert bid >= 0, f"body '{name}' not found in scene"
+
+    def test_object_positions_match_config(self):
+        """物体 body 在模型中的世界坐标位置与 YAML 配置一致。"""
+        cfg = _make_dual_config()
+        cfg["scene"]["objects"] = [
+            {"name": "pos_check", "type": "box", "size": [0.04, 0.04, 0.04],
+             "pos": [0.35, -0.12, 0.82]},
+        ]
+        builder = SceneBuilder(cfg)
+        model, _ = builder.build()
+
+        bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "pos_check")
+        np.testing.assert_allclose(model.body_pos[bid], [0.35, -0.12, 0.82], atol=1e-6)
+
+    def test_object_geom_types_match_config(self):
+        """物体的 geom 类型与 YAML 声明一致（box / sphere / cylinder）。"""
+        cfg = _make_dual_config()
+        cfg["scene"]["objects"] = [
+            {"name": "g_box", "type": "box", "size": [0.04, 0.04, 0.04], "pos": [0.3, 0, 0.8]},
+            {"name": "g_sphere", "type": "sphere", "size": [0.03], "pos": [0.4, 0, 0.8]},
+            {"name": "g_cyl", "type": "cylinder", "size": [0.02, 0.05], "pos": [0.5, 0, 0.8]},
+        ]
+        builder = SceneBuilder(cfg)
+        model, _ = builder.build()
+
+        for name, expected_type in [
+            ("g_box", mujoco.mjtGeom.mjGEOM_BOX),
+            ("g_sphere", mujoco.mjtGeom.mjGEOM_SPHERE),
+            ("g_cyl", mujoco.mjtGeom.mjGEOM_CYLINDER),
+        ]:
+            bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name)
+            assert bid >= 0, f"body '{name}' not found"
+            geom_id = model.body_geomadr[bid]
+            assert model.geom_type[geom_id] == expected_type, (
+                f"{name}: expected geom type {expected_type}, "
+                f"got {model.geom_type[geom_id]}"
+            )
+
+    def test_dynamic_object_has_free_joint(self):
+        """dynamic=True 的物体在模型中有 free joint。"""
+        cfg = _make_dual_config()
+        cfg["scene"]["objects"] = [
+            {"name": "dyn_cube", "type": "box", "size": [0.04, 0.04, 0.04],
+             "pos": [0.3, 0, 0.8], "dynamic": True},
+        ]
+        builder = SceneBuilder(cfg)
+        model, _ = builder.build()
+
+        bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "dyn_cube")
+        assert bid >= 0, "dynamic object body not found"
+        jnt_adr = model.body_jntadr[bid]
+        assert jnt_adr >= 0, "no joint on dynamic object body"
+        assert model.jnt_type[jnt_adr] == mujoco.mjtJoint.mjJNT_FREE
+
+    def test_static_object_has_no_joint(self):
+        """dynamic=False 的物体在模型中无关节。"""
+        cfg = _make_dual_config()
+        cfg["scene"]["objects"] = [
+            {"name": "static_wall", "type": "box", "size": [0.5, 0.5, 0.01],
+             "pos": [0.0, 0.0, 0.5], "dynamic": False},
+        ]
+        builder = SceneBuilder(cfg)
+        model, _ = builder.build()
+
+        bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "static_wall")
+        assert bid >= 0, "static object body not found"
+        assert model.body_jntadr[bid] == -1, "static object should have no joint"
+
+    def test_table_position_matches_config(self):
+        """桌面 body 的世界坐标位置与 YAML 配置一致。"""
+        cfg = _make_dual_config()
+        cfg["scene"]["table"] = {
+            "enabled": True, "size": [0.8, 1.0, 0.02], "pos": [0.35, 0.1, 0.72],
+        }
+        builder = SceneBuilder(cfg)
+        model, _ = builder.build()
+
+        bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "table")
+        np.testing.assert_allclose(model.body_pos[bid], [0.35, 0.1, 0.72], atol=1e-6)
+
+    def test_multiple_objects_all_present(self):
+        """多物体场景中所有物体都在模型中存在。"""
+        cfg = _make_dual_config()
+        cfg["scene"]["objects"] = [
+            {"name": f"obj_{i}", "type": "box", "size": [0.02, 0.02, 0.02],
+             "pos": [0.3 + 0.05 * i, 0.0, 0.8]}
+            for i in range(5)
+        ]
+        builder = SceneBuilder(cfg)
+        model, _ = builder.build()
+
+        for i in range(5):
+            bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f"obj_{i}")
+            assert bid >= 0, f"obj_{i} missing from scene"

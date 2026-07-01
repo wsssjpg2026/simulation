@@ -69,7 +69,7 @@ class DLSIKSolver(IKSolver):
         else:
             self._qpos_adr = np.arange(model.nq)
             self._dof_adr = np.arange(model.nv)
-            self._n_joints = model.nq
+            self._n_joints = model.nv
         self._nv = model.nv
 
     @property
