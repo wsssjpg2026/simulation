@@ -165,6 +165,13 @@ def test_gripper_callback_custom_max_distance():
     assert source.get_latest_gripper() == pytest.approx(0.5)
 
 
+def test_gripper_callback_clamps_negative():
+    """传感器故障导致的负值 clamp 到 0.0。"""
+    source = ROSPoseSource(side="left")
+    source._gripper_callback(make_gripper_msg(-0.01))
+    assert source.get_latest_gripper() == pytest.approx(0.0)
+
+
 # ── 数据尚未到达时的行为 ──────────────────────────────────────────
 
 

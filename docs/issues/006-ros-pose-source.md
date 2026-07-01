@@ -21,9 +21,9 @@ PRD: docs/prd.md
 - [x] `pose/ros_source.py`：ROSPoseSource 实现 PoseSource 接口
 - [x] 连接时初始化 rospy 节点，订阅四个 topic，启动后台回调更新缓存（注：每个实例订阅单侧 2 个 topic，双臂场景创建两个实例）
 - [x] `get_latest_pose(side)` 返回 `(position[3], rotation[4])`（注：side 在构造时指定而非方法参数，保持与基类 PoseSource 接口一致；rotation 格式 [w,x,y,z]，回调中从 ROS [x,y,z,w] 转换）
-- [x] `get_latest_gripper(side)` 返回夹爪 distance（米，范围 [0, ~0.098]）
+- [x] `get_latest_gripper(side)` 返回夹爪开合度（归一化 [0.0, 1.0]，0.0=闭合 1.0=张开；ROS 原始米值 [0, ~0.098] 在回调中经 gripper_max_distance 归一化，与基类 PoseSource 契约一致）
 - [x] PikaSenseTeleoperator 切换为使用 ROSPoseSource（而非 MockPoseSource）时功能不变（test_teleoperator_works_with_ros_source 验证）
-- [x] 测试 `tests/unit/test_ros_source.py`：Mock rospy 验证订阅和缓存更新逻辑（33 个单元测试）
+- [x] 测试 `tests/unit/test_ros_source.py`：Mock rospy 验证订阅和缓存更新逻辑（34 个单元测试）
 - [x] 集成测试 `@pytest.mark.requires_ros`：需要真实 ROS master 和 topic publisher
 
 ## Blocked by

@@ -235,7 +235,7 @@ class ROSPoseSource(PoseSource):
             )
             return
 
-        normalized = min(raw_distance / self._gripper_max_distance, 1.0)
+        normalized = max(0.0, min(raw_distance / self._gripper_max_distance, 1.0))
 
         with self._lock:
             self._gripper = normalized
