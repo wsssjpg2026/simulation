@@ -128,27 +128,41 @@ def test_pose_callback_updates_position():
 # ── 回调：夹爪 ────────────────────────────────────────────────────
 
 
-def test_gripper_callback_updates_value():
-    """夹爪 distance 被正确缓存。"""
+def test_gripper_callback_normalizes_value():
+    """夹爪 distance（米）被归一化到 [0, 1] 缓存。"""
     source = ROSPoseSource(side="left")
-    msg = make_gripper_msg(0.05)
+    msg = make_gripper_msg(0.05)  # 0.05m / 0.098m ≈ 0.510
     source._gripper_callback(msg)
 
-    assert source.get_latest_gripper() == pytest.approx(0.05)
+    assert source.get_latest_gripper() == pytest.approx(0.05 / 0.098)
 
 
 def test_gripper_callback_zero():
-    """夹爪完全闭合（0.0）。"""
+    """夹爪完全闭合 → 归一化为 0.0。"""
     source = ROSPoseSource(side="right")
     source._gripper_callback(make_gripper_msg(0.0))
     assert source.get_latest_gripper() == pytest.approx(0.0)
 
 
 def test_gripper_callback_max_open():
-    """夹爪完全张开（~0.098）。"""
+    """夹爪完全张开（0.098m）→ 归一化为 1.0。"""
     source = ROSPoseSource(side="left")
     source._gripper_callback(make_gripper_msg(0.098))
-    assert source.get_latest_gripper() == pytest.approx(0.098)
+    assert source.get_latest_gripper() == pytest.approx(1.0)
+
+
+def test_gripper_callback_clamps_overflow():
+    """夹爪 distance 超过 max 时 clamp 到 1.0。"""
+    source = ROSPoseSource(side="left")
+    source._gripper_callback(make_gripper_msg(0.2))  # > 0.098
+    assert source.get_latest_gripper() == pytest.approx(1.0)
+
+
+def test_gripper_callback_custom_max_distance():
+    """自定义 gripper_max_distance 时使用自定义值归一化。"""
+    source = ROSPoseSource(side="left", gripper_max_distance=0.05)
+    source._gripper_callback(make_gripper_msg(0.025))  # 0.025 / 0.05 = 0.5
+    assert source.get_latest_gripper() == pytest.approx(0.5)
 
 
 # ── 数据尚未到达时的行为 ──────────────────────────────────────────
@@ -278,7 +292,7 @@ def test_connect_seeds_cache_from_wait_for_message(mock_rospy):
     mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
         make_pose_stamped(0.3, 0.1, 0.2, 0.0, 0.0, 0.0, 1.0)
         if "pika_pose" in t
-        else make_gripper_msg(0.07)
+        else make_gripper_msg(0.049)  # 0.049m / 0.098 = 0.5
     )
     source = ROSPoseSource(side="left")
     source.connect()
@@ -289,7 +303,7 @@ def test_connect_seeds_cache_from_wait_for_message(mock_rospy):
     np.testing.assert_allclose(rot, [1.0, 0.0, 0.0, 0.0])
 
     gripper = source.get_latest_gripper()
-    assert gripper == pytest.approx(0.07)
+    assert gripper == pytest.approx(0.5)  # 0.049 / 0.098
 
 
 @patch("sim_teleop.pose.ros_source.rospy")
@@ -418,24 +432,27 @@ def test_teleoperator_works_with_ros_source():
     """PikaSenseTeleoperator 使用 ROSPoseSource（而非 MockPoseSource）时功能不变。
 
     验证 Acceptance Criterion: 切换 PoseSource 实现不影响 Teleop 逻辑。
+    完整验证 connect 委托 → get_action() ΔT 计算 → gripper 透传。
     """
     source = ROSPoseSource(side="left")
 
-    # 绕过 connect()（需要真实 ROS），直接注入数据模拟回调已收到
-    source._pose_callback(make_pose_stamped(0.0, 0.0, 0.2, 0, 0, 0, 1.0))
-    source._gripper_callback(make_gripper_msg(0.5))
+    # mock rospy 使 connect() 能在无真实 ROS 下完成
+    with patch("sim_teleop.pose.ros_source.rospy") as mock_rospy:
+        mock_rospy.core.is_initialized.return_value = True
+        mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
+            make_pose_stamped(0.0, 0.0, 0.2, 0, 0, 0, 1.0)
+            if "pika_pose" in t
+            else make_gripper_msg(0.049)  # 0.049/0.098 = 0.5
+        )
 
-    # Teleop 的 connect() 委托给 pose_source.connect()，
-    # 这里 mock 掉使其只标记已连接状态
-    source.connect = lambda: None  # type: ignore[method-assign]
-
-    teleop = PikaSenseTeleoperator(source)
-    teleop.connect()
+        # Teleop.connect() 委托给 pose_source.connect()，走真实 ROS connect 路径
+        teleop = PikaSenseTeleoperator(source)
+        teleop.connect()
 
     # 第一次 get_action 锁定 T_begin，ΔT 应≈I
     action = teleop.get_action()
     np.testing.assert_allclose(action["delta_pos"], [0.0, 0.0, 0.0], atol=1e-10)
-    assert action["gripper"] == pytest.approx(0.5)
+    assert action["gripper"] == pytest.approx(0.5)  # 0.049m / 0.098 = 0.5
 
     # 注入新位姿（模拟手移动）
     source._pose_callback(make_pose_stamped(0.1, 0.0, 0.2, 0, 0, 0, 1.0))
@@ -454,16 +471,16 @@ def test_full_callback_to_read_cycle():
 
     # 第一帧
     source._pose_callback(make_pose_stamped(0.1, 0.0, 0.2, 0.0, 0.0, 0.0, 1.0))
-    source._gripper_callback(make_gripper_msg(0.03))
+    source._gripper_callback(make_gripper_msg(0.03))  # 0.03/0.098 ≈ 0.306
 
     pos1, _ = source.get_latest_pose()
     np.testing.assert_allclose(pos1, [0.1, 0.0, 0.2])
-    assert source.get_latest_gripper() == pytest.approx(0.03)
+    assert source.get_latest_gripper() == pytest.approx(0.03 / 0.098)
 
     # 第二帧（覆盖）
     source._pose_callback(make_pose_stamped(0.2, 0.1, 0.3, 0.0, 0.0, 0.0, 1.0))
-    source._gripper_callback(make_gripper_msg(0.06))
+    source._gripper_callback(make_gripper_msg(0.06))  # 0.06/0.098 ≈ 0.612
 
     pos2, _ = source.get_latest_pose()
     np.testing.assert_allclose(pos2, [0.2, 0.1, 0.3])
-    assert source.get_latest_gripper() == pytest.approx(0.06)
+    assert source.get_latest_gripper() == pytest.approx(0.06 / 0.098)

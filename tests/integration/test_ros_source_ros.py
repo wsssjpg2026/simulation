@@ -60,7 +60,7 @@ class TestROSPoseSourceIntegration:
 
         gripper = source.get_latest_gripper()
         assert isinstance(gripper, float)
-        assert -0.01 <= gripper <= 0.2  # 宽松范围
+        assert 0.0 <= gripper <= 1.0  # 归一化范围
 
         source.disconnect()
 

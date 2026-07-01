@@ -11,6 +11,7 @@ Topic 约定（Pika ROS 默认）：
   /gripper_l/data, /gripper_r/data — data_msgs/Gripper（夹爪 distance，米）
 
 四元数转换：ROS 消息使用 [x,y,z,w]，基类 PoseSource 约定为 [w,x,y,z]。
+夹爪归一化：ROS distance（米，[0, gripper_max_distance]）→ [0.0, 1.0]（0.0=闭合, 1.0=张开）。
 """
 
 from __future__ import annotations
@@ -43,6 +44,8 @@ class ROSPoseSource(PoseSource):
         pose_topic: 自定义位姿 topic（默认 /pika_pose_{l|r}）
         gripper_topic: 自定义夹爪 topic（默认 /gripper_{l|r}/data）
         connect_timeout_s: connect 时等待首批消息的超时秒数（默认 2.0）
+        gripper_max_distance: 夹爪完全张开时的物理距离（米，默认 0.098），
+            用于将 ROS 原始 distance 归一化到 [0.0, 1.0]
     """
 
     def __init__(
@@ -52,6 +55,7 @@ class ROSPoseSource(PoseSource):
         pose_topic: str | None = None,
         gripper_topic: str | None = None,
         connect_timeout_s: float = 2.0,
+        gripper_max_distance: float = 0.098,
     ):
         if side not in _VALID_SIDES:
             raise ValueError(f"side must be 'left' or 'right', got '{side}'")
@@ -62,6 +66,7 @@ class ROSPoseSource(PoseSource):
         self._pose_topic = pose_topic or f"/pika_pose_{suffix}"
         self._gripper_topic = gripper_topic or f"/gripper_{suffix}/data"
         self._connect_timeout_s = connect_timeout_s
+        self._gripper_max_distance = gripper_max_distance
 
         self._position: np.ndarray | None = None
         self._rotation: np.ndarray | None = None  # [w, x, y, z]
@@ -178,7 +183,9 @@ class ROSPoseSource(PoseSource):
             return self._position.copy(), self._rotation.copy()
 
     def get_latest_gripper(self) -> float:
-        """返回最新夹爪 distance（米，非阻塞）。
+        """返回最新夹爪开合度（非阻塞，归一化 [0.0, 1.0]）。
+
+        0.0 = 完全闭合，1.0 = 完全张开。
 
         Raises:
             RuntimeError: 尚未收到任何夹爪数据
@@ -219,21 +226,24 @@ class ROSPoseSource(PoseSource):
                 )
 
     def _gripper_callback(self, msg) -> None:
-        """Gripper 回调：提取 distance（米）。"""
+        """Gripper 回调：提取 distance（米）并归一化到 [0.0, 1.0]。"""
         try:
-            value = float(msg.distance)
+            raw_distance = float(msg.distance)
         except (AttributeError, TypeError, ValueError) as e:
             logger.warning(
                 "ROSPoseSource[%s] malformed gripper message: %s", self._side, e
             )
             return
 
+        normalized = min(raw_distance / self._gripper_max_distance, 1.0)
+
         with self._lock:
-            self._gripper = value
+            self._gripper = normalized
             if not self._gripper_received:
                 self._gripper_received = True
                 logger.debug(
-                    "ROSPoseSource[%s] first gripper received: dist=%.4f",
+                    "ROSPoseSource[%s] first gripper received: dist=%.4fm → %.3f",
                     self._side,
-                    value,
+                    raw_distance,
+                    normalized,
                 )
