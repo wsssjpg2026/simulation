@@ -236,11 +236,14 @@ class TestResetState:
         snap = sim_thread.get_snapshot()
         np.testing.assert_allclose(snap.qvel, 0.0, atol=1e-6)
 
-    def test_reset_sets_target_to_reset_qpos(self, sim_thread):
-        """reset_state 后，控制目标也被设为重置 qpos（防止臂立即偏移）。"""
+    def test_reset_holds_position(self, sim_thread):
+        """reset_state 后臂保持在新位置附近，不立即漂移（控制目标已同步）。"""
         new_qpos = np.array([0.1, 0.0, 0.0, 0.0, 0.0, 0.0])
         sim_thread.reset_state(new_qpos)
-        np.testing.assert_allclose(sim_thread._target_qpos, new_qpos, atol=1e-6)
+        time.sleep(0.05)
+
+        snap = sim_thread.get_snapshot()
+        np.testing.assert_allclose(snap.qpos, new_qpos, atol=0.05)
 
 
 @pytest.mark.integration

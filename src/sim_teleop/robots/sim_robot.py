@@ -200,6 +200,11 @@ class SimRobot:
             self._home_qpos = np.array(home_qpos_dict[first_side], dtype=float)
         elif len(self._joint_names) > 0:
             self._home_qpos = np.zeros(len(self._joint_names))
+            logger.warning(
+                "reset.home_qpos not configured for '%s'; "
+                "falling back to zeros — may not be a safe home pose",
+                first_side,
+            )
         self._reset_duration_s = float(reset_cfg.get("duration_s", 3.0))
 
         logger.info(

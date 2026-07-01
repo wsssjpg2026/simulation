@@ -283,19 +283,25 @@ class TestReset:
     def test_reset_zeros_all_velocities(self, scene_robot):
         """reset 后臂关节速度归零（物体受重力影响会有速度）。"""
         model = scene_robot._model
+        arm_joint_names = list(scene_robot.action_features.keys())
+
+        # 通过关节名获取 DOF 地址（公开 MuJoCo API）
+        arm_dof_adrs = []
+        for name in arm_joint_names:
+            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name.removesuffix(".pos"))
+            arm_dof_adrs.append(model.jnt_dofadr[jid])
 
         snap = scene_robot._sim_thread.get_snapshot()
         displaced_vel = np.zeros(model.nv)
-        # 给臂关节施加非零速度
-        for i in range(6):
-            displaced_vel[i] = 1.0
+        for dof_adr in arm_dof_adrs:
+            displaced_vel[dof_adr] = 1.0
         scene_robot._sim_thread.reset_state(snap.qpos.copy(), displaced_vel)
 
         scene_robot.reset(duration_s=0.2)
 
         snap = scene_robot._sim_thread.get_snapshot()
-        # 臂关节速度（前 6 个 DOF）应接近零
-        np.testing.assert_allclose(snap.qvel[:6], 0.0, atol=0.1)
+        arm_qvel = snap.qvel[arm_dof_adrs]
+        np.testing.assert_allclose(arm_qvel, 0.0, atol=0.1)
 
     def test_reset_relocks_t_zero(self, scene_robot):
         """reset 后 T_zero 反映归位后的 TCP 位姿（与运动中不同）。"""
