@@ -25,7 +25,7 @@ from sim_teleop.pose.base import PoseSource
 logger = logging.getLogger(__name__)
 
 try:
-    import rospy  # noqa: F401 — 模块级可用，但 connect() 中实际使用
+    import rospy
     _ROSPY_AVAILABLE = True
 except ImportError:
     rospy = None  # type: ignore[assignment]
@@ -42,6 +42,7 @@ class ROSPoseSource(PoseSource):
         node_name: rospy 节点名（默认 "sim_teleop_pika"）
         pose_topic: 自定义位姿 topic（默认 /pika_pose_{l|r}）
         gripper_topic: 自定义夹爪 topic（默认 /gripper_{l|r}/data）
+        connect_timeout_s: connect 时等待首批消息的超时秒数（默认 2.0）
     """
 
     def __init__(
@@ -50,6 +51,7 @@ class ROSPoseSource(PoseSource):
         node_name: str = "sim_teleop_pika",
         pose_topic: str | None = None,
         gripper_topic: str | None = None,
+        connect_timeout_s: float = 2.0,
     ):
         if side not in _VALID_SIDES:
             raise ValueError(f"side must be 'left' or 'right', got '{side}'")
@@ -59,11 +61,14 @@ class ROSPoseSource(PoseSource):
         suffix = side[0]  # "l" or "r"
         self._pose_topic = pose_topic or f"/pika_pose_{suffix}"
         self._gripper_topic = gripper_topic or f"/gripper_{suffix}/data"
+        self._connect_timeout_s = connect_timeout_s
 
         self._position: np.ndarray | None = None
         self._rotation: np.ndarray | None = None  # [w, x, y, z]
         self._gripper: float | None = None
         self._lock = threading.Lock()
+        self._pose_received = False
+        self._gripper_received = False
 
         self._sub_pose = None
         self._sub_gripper = None
@@ -72,16 +77,19 @@ class ROSPoseSource(PoseSource):
     # ── PoseSource 接口 ──────────────────────────────────────────
 
     def connect(self) -> None:
-        """初始化 rospy 节点，订阅 pose 和 gripper topic。
+        """初始化 rospy 节点，校验 topic 存在，订阅 pose 和 gripper。
+
+        连接时通过 wait_for_message 校验 topic 存在并预热缓存，
+        确保 connect 返回后 get_latest_*() 立即可用。
 
         Raises:
             RuntimeError: rospy 未安装或 data_msgs/geometry_msgs 缺失
-            rospy.ROSException: topic 在 timeout_s 内无消息（topic 不存在）
+            rospy.ROSException: topic 在 connect_timeout_s 内无消息
         """
         if not _ROSPY_AVAILABLE:
-            raise RuntimeError(
-                "rospy is not available. Install ROS and rospkg: pip install rospkg"
-            )
+            msg = "rospy is not available. Install ROS and rospkg: pip install rospkg"
+            logger.error(msg)
+            raise RuntimeError(msg)
 
         if not self._rospy_initialized:
             rospy.init_node(self._node_name, anonymous=True)
@@ -91,14 +99,20 @@ class ROSPoseSource(PoseSource):
             from data_msgs.msg import Gripper
             from geometry_msgs.msg import PoseStamped
         except ImportError as e:
-            raise RuntimeError(
-                f"ROS message package not available: {e}. "
-                "Ensure ROS environment is sourced."
-            ) from e
+            msg = f"ROS message package not available: {e}. Ensure ROS environment is sourced."
+            logger.error(msg)
+            raise RuntimeError(msg) from e
 
-        # 校验 topic 存在（有 publisher 在发布）
-        rospy.wait_for_message(self._pose_topic, PoseStamped, timeout=2.0)
-        rospy.wait_for_message(self._gripper_topic, Gripper, timeout=2.0)
+        # 校验 topic 存在（有 publisher 在发布），同时预热缓存
+        pose_msg = rospy.wait_for_message(
+            self._pose_topic, PoseStamped, timeout=self._connect_timeout_s
+        )
+        self._pose_callback(pose_msg)
+
+        gripper_msg = rospy.wait_for_message(
+            self._gripper_topic, Gripper, timeout=self._connect_timeout_s
+        )
+        self._gripper_callback(gripper_msg)
 
         self._sub_pose = rospy.Subscriber(
             self._pose_topic, PoseStamped, self._pose_callback
@@ -127,6 +141,8 @@ class ROSPoseSource(PoseSource):
             self._position = None
             self._rotation = None
             self._gripper = None
+            self._pose_received = False
+            self._gripper_received = False
 
         logger.info("ROSPoseSource[%s] disconnected.", self._side)
 
@@ -176,8 +192,22 @@ class ROSPoseSource(PoseSource):
         with self._lock:
             self._position = pos
             self._rotation = rot
+            if not self._pose_received:
+                self._pose_received = True
+                logger.debug(
+                    "ROSPoseSource[%s] first pose received: pos=%s", self._side, pos
+                )
 
     def _gripper_callback(self, msg) -> None:
         """Gripper 回调：提取 distance（米）。"""
+        value = float(msg.distance)
+
         with self._lock:
-            self._gripper = float(msg.distance)
+            self._gripper = value
+            if not self._gripper_received:
+                self._gripper_received = True
+                logger.debug(
+                    "ROSPoseSource[%s] first gripper received: dist=%.4f",
+                    self._side,
+                    value,
+                )

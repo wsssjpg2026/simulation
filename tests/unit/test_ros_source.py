@@ -13,6 +13,7 @@ import pytest
 
 from sim_teleop.pose.base import PoseSource
 from sim_teleop.pose.ros_source import ROSPoseSource
+from sim_teleop.teleoperators.pika_teleop import PikaSenseTeleoperator
 
 # ── 辅助：构造 mock ROS 消息 ──────────────────────────────────────
 
@@ -38,6 +39,20 @@ def make_gripper_msg(distance):
     msg = MagicMock()
     msg.distance = distance
     return msg
+
+
+def _patched_connect():
+    """返回一个 context manager，patch rospy 使 connect() 可在无 ROS 下运行。
+
+    wait_for_message 返回 mock 消息以预热缓存。
+    """
+    mock_rospy = MagicMock()
+    mock_rospy.wait_for_message.side_effect = lambda topic, msg_type, timeout: (
+        make_pose_stamped(0.1, 0.0, 0.2, 0, 0, 0, 1.0)
+        if "pika_pose" in topic
+        else make_gripper_msg(0.05)
+    )
+    return patch("sim_teleop.pose.ros_source.rospy", mock_rospy), mock_rospy
 
 
 # ── 接口合规 ─────────────────────────────────────────────────────
@@ -190,7 +205,9 @@ def test_get_latest_pose_returns_copy():
 @patch("sim_teleop.pose.ros_source.rospy")
 def test_connect_initializes_node_if_needed(mock_rospy):
     """connect() 在 rospy 尚未初始化时调用 init_node。"""
-    mock_rospy.is_shutdown = False
+    mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
+        make_pose_stamped(0, 0, 0, 0, 0, 0, 1) if "pika_pose" in t else make_gripper_msg(0)
+    )
     source = ROSPoseSource(side="left")
     source.connect()
 
@@ -202,8 +219,9 @@ def test_connect_initializes_node_if_needed(mock_rospy):
 @patch("sim_teleop.pose.ros_source.rospy")
 def test_connect_skips_init_if_already_initialized(mock_rospy):
     """connect() 在 rospy 已初始化时不重复调用 init_node。"""
-    mock_rospy.is_shutdown = False
-    # 模拟节点已存在
+    mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
+        make_pose_stamped(0, 0, 0, 0, 0, 0, 1) if "pika_pose" in t else make_gripper_msg(0)
+    )
     source = ROSPoseSource(side="left")
     source._rospy_initialized = True
     source.connect()
@@ -214,11 +232,12 @@ def test_connect_skips_init_if_already_initialized(mock_rospy):
 @patch("sim_teleop.pose.ros_source.rospy")
 def test_connect_subscribes_to_correct_topics(mock_rospy):
     """connect() 订阅 pose 和 gripper 两个 topic。"""
-    mock_rospy.is_shutdown = False
+    mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
+        make_pose_stamped(0, 0, 0, 0, 0, 0, 1) if "pika_pose" in t else make_gripper_msg(0)
+    )
     source = ROSPoseSource(side="left")
     source.connect()
 
-    # 检查 Subscriber 被调用两次
     assert mock_rospy.Subscriber.call_count == 2
     topics_called = [call.args[0] for call in mock_rospy.Subscriber.call_args_list]
     assert "/pika_pose_l" in topics_called
@@ -228,20 +247,59 @@ def test_connect_subscribes_to_correct_topics(mock_rospy):
 @patch("sim_teleop.pose.ros_source.rospy")
 def test_connect_validates_topic_existence(mock_rospy):
     """connect() 调用 wait_for_message 校验 topic 存在。"""
-    mock_rospy.is_shutdown = False
+    mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
+        make_pose_stamped(0, 0, 0, 0, 0, 0, 1) if "pika_pose" in t else make_gripper_msg(0)
+    )
     source = ROSPoseSource(side="left")
     source.connect()
 
     assert mock_rospy.wait_for_message.call_count == 2
-    topics_checked = [call.args[0] for call in mock_rospy.wait_for_message.call_args_list]
+    topics_checked = [
+        call.args[0] for call in mock_rospy.wait_for_message.call_args_list
+    ]
     assert "/pika_pose_l" in topics_checked
     assert "/gripper_l/data" in topics_checked
 
 
 @patch("sim_teleop.pose.ros_source.rospy")
+def test_connect_seeds_cache_from_wait_for_message(mock_rospy):
+    """connect() 用 wait_for_message 返回的消息预热缓存，返回后立即可读。"""
+    mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
+        make_pose_stamped(0.3, 0.1, 0.2, 0.0, 0.0, 0.0, 1.0)
+        if "pika_pose" in t
+        else make_gripper_msg(0.07)
+    )
+    source = ROSPoseSource(side="left")
+    source.connect()
+
+    # connect() 返回后立即能读到数据（无需等回调）
+    pos, rot = source.get_latest_pose()
+    np.testing.assert_allclose(pos, [0.3, 0.1, 0.2])
+    np.testing.assert_allclose(rot, [1.0, 0.0, 0.0, 0.0])
+
+    gripper = source.get_latest_gripper()
+    assert gripper == pytest.approx(0.07)
+
+
+@patch("sim_teleop.pose.ros_source.rospy")
+def test_connect_passes_configurable_timeout(mock_rospy):
+    """connect() 使用 connect_timeout_s 参数作为 wait_for_message 超时。"""
+    mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
+        make_pose_stamped(0, 0, 0, 0, 0, 0, 1) if "pika_pose" in t else make_gripper_msg(0)
+    )
+    source = ROSPoseSource(side="left", connect_timeout_s=5.0)
+    source.connect()
+
+    for call in mock_rospy.wait_for_message.call_args_list:
+        assert call.kwargs["timeout"] == 5.0
+
+
+@patch("sim_teleop.pose.ros_source.rospy")
 def test_connect_right_side_topics(mock_rospy):
     """right 侧 connect() 订阅 right 的 topic。"""
-    mock_rospy.is_shutdown = False
+    mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
+        make_pose_stamped(0, 0, 0, 0, 0, 0, 1) if "pika_pose" in t else make_gripper_msg(0)
+    )
     source = ROSPoseSource(side="right")
     source.connect()
 
@@ -253,7 +311,9 @@ def test_connect_right_side_topics(mock_rospy):
 @patch("sim_teleop.pose.ros_source.rospy")
 def test_disconnect_unsubscribes(mock_rospy):
     """disconnect() 注销所有 subscriber。"""
-    mock_rospy.is_shutdown = False
+    mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
+        make_pose_stamped(0, 0, 0, 0, 0, 0, 1) if "pika_pose" in t else make_gripper_msg(0)
+    )
     source = ROSPoseSource(side="left")
     source.connect()
 
@@ -270,11 +330,47 @@ def test_disconnect_unsubscribes(mock_rospy):
 @patch("sim_teleop.pose.ros_source.rospy")
 def test_connect_logs_info(mock_rospy):
     """connect() 记录 INFO 日志。"""
-    mock_rospy.is_shutdown = False
+    mock_rospy.wait_for_message.side_effect = lambda t, mt, timeout: (
+        make_pose_stamped(0, 0, 0, 0, 0, 0, 1) if "pika_pose" in t else make_gripper_msg(0)
+    )
     source = ROSPoseSource(side="left")
     with patch("sim_teleop.pose.ros_source.logger") as mock_logger:
         source.connect()
         mock_logger.info.assert_called()
+
+
+# ── PikaSenseTeleoperator 互换性 ─────────────────────────────────
+
+
+def test_teleoperator_works_with_ros_source():
+    """PikaSenseTeleoperator 使用 ROSPoseSource（而非 MockPoseSource）时功能不变。
+
+    验证 Acceptance Criterion: 切换 PoseSource 实现不影响 Teleop 逻辑。
+    """
+    source = ROSPoseSource(side="left")
+
+    # 绕过 connect()（需要真实 ROS），直接注入数据模拟回调已收到
+    source._pose_callback(make_pose_stamped(0.0, 0.0, 0.2, 0, 0, 0, 1.0))
+    source._gripper_callback(make_gripper_msg(0.5))
+
+    # Teleop 的 connect() 委托给 pose_source.connect()，
+    # 这里 mock 掉使其只标记已连接状态
+    source.connect = lambda: None  # type: ignore[method-assign]
+
+    teleop = PikaSenseTeleoperator(source)
+    teleop.connect()
+
+    # 第一次 get_action 锁定 T_begin，ΔT 应≈I
+    action = teleop.get_action()
+    np.testing.assert_allclose(action["delta_pos"], [0.0, 0.0, 0.0], atol=1e-10)
+    assert action["gripper"] == pytest.approx(0.5)
+
+    # 注入新位姿（模拟手移动）
+    source._pose_callback(make_pose_stamped(0.1, 0.0, 0.2, 0, 0, 0, 1.0))
+    action = teleop.get_action()
+    np.testing.assert_allclose(action["delta_pos"], [0.1, 0.0, 0.0], atol=1e-10)
+
+    teleop.disconnect()
 
 
 # ── 端到端模拟：回调 → 读取 ────────────────────────────────────────
