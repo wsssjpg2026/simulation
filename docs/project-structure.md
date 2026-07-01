@@ -110,7 +110,9 @@ src/sim_teleop/
 
 ```
 tests/
-├── conftest.py                       # pytest fixtures: MockPoseSource, 简单 MJCF, 临时数据集路径
+├── __init__.py                      # 包标记, 使 from tests.helpers import ... 可用
+├── conftest.py                       # pytest fixtures: MockPoseSource, MUJOCO_GL 设置
+├── helpers.py                        # 共享辅助函数: make_model_with_cameras, TEST_ARM_XML
 ├── unit/                             # 单元测试（无硬件、无 ROS）
 │   ├── test_transforms.py            # SE3 数学: 增量控制公式, R_adjust, 缩放
 │   ├── test_ik_dls.py                # DLS solver: 已知位姿→关节角度验证

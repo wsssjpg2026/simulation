@@ -144,30 +144,27 @@ class TestSnapshotWithCameras:
 
 @pytest.mark.integration
 class TestTimeSynchronization:
-    def test_frozen_qpos_lags_live_during_motion(self, sim_with_cameras):
-        """冻结的 qpos 在臂运动时滞后于实时物理状态（ADR-0004）。
+    def test_frozen_step_count_is_always_render_step(self, sim_with_cameras):
+        """冻结的 step_count 始终是渲染步（17 的倍数），证明 qpos+images 冻结在渲染步。
 
-        降频期间（两次渲染之间），frozen qpos 保持上一次渲染步的值，
-        而 data.qpos（实时物理状态）继续前进。两者应不同。
-
-        非渲染步概率 16/17 ≈ 94%，多次取样确保命中非渲染步。
+        sim_freq=500, fps=30 → render_every_n=17。如果冻结机制正确，
+        snap.step_count 只在渲染步更新，所有快照的 step_count 都是 17 的倍数。
+        如果取实时值（错误实现），step_count 会是任意整数，多数不是 17 的倍数。
         """
         time.sleep(0.2)
+        render_every_n = 17  # round(500 / 30)
 
-        target = np.array([0.0, 0.5, -0.5, 0.0, 0.0, 0.0])
-        sim_with_cameras.set_target_qpos(target)
-
-        found_difference = False
-        for _ in range(10):
-            time.sleep(0.01)
+        step_counts = []
+        for _ in range(20):
+            time.sleep(0.005)
             snap = sim_with_cameras.get_snapshot()
-            live = sim_with_cameras.data.qpos.copy()
-            if not np.allclose(snap.qpos[:6], live[:6]):
-                found_difference = True
-                break
+            step_counts.append(snap.step_count)
 
-        assert found_difference, (
-            "frozen qpos 始终等于 live qpos——冻结机制可能未生效"
+        # 所有 step_count 必须是渲染步（17 的倍数）
+        non_render = [s for s in step_counts if s % render_every_n != 0]
+        assert not non_render, (
+            f"step_count {non_render} 不是渲染步({render_every_n}的倍数)"
+            "——冻结机制可能未生效"
         )
 
     def test_no_renderer_freezes_every_step(self, sim_thread):
