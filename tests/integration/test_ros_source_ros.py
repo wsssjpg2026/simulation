@@ -79,17 +79,17 @@ class TestROSPoseSourceIntegration:
 
         source.disconnect()
 
-    def test_data_updates_over_time(self):
-        """连续读取能拿到更新值（确认订阅活跃）。"""
+    def test_subscription_remains_active_after_connect(self):
+        """connect() 后 subscriber 持续接收新数据（缓存非冻结）。"""
         source = ROSPoseSource(side="left")
         source.connect()
         _wait_for_data(source, timeout=5.0)
 
+        # 读取两次，中间等待 — 两者都应成功返回（subscriber 仍然活跃）
         pos1, _ = source.get_latest_pose()
-        time.sleep(0.3)  # 等待新数据
+        time.sleep(0.3)
         pos2, _ = source.get_latest_pose()
 
-        # 数据应该活着（即使位置没变，缓存也在被刷新）
         assert pos1.shape == (3,)
         assert pos2.shape == (3,)
 

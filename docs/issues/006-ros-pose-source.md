@@ -23,7 +23,7 @@ PRD: docs/prd.md
 - [x] `get_latest_pose(side)` 返回 `(position[3], rotation[4])`（注：side 在构造时指定而非方法参数，保持与基类 PoseSource 接口一致；rotation 格式 [w,x,y,z]，回调中从 ROS [x,y,z,w] 转换）
 - [x] `get_latest_gripper(side)` 返回夹爪 distance（米，范围 [0, ~0.098]）
 - [x] PikaSenseTeleoperator 切换为使用 ROSPoseSource（而非 MockPoseSource）时功能不变（test_teleoperator_works_with_ros_source 验证）
-- [x] 测试 `tests/unit/test_ros_source.py`：Mock rospy 验证订阅和缓存更新逻辑（26 个单元测试）
+- [x] 测试 `tests/unit/test_ros_source.py`：Mock rospy 验证订阅和缓存更新逻辑（31 个单元测试）
 - [x] 集成测试 `@pytest.mark.requires_ros`：需要真实 ROS master 和 topic publisher（6 个集成测试）
 
 ## Blocked by

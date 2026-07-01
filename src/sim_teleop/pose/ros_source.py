@@ -72,7 +72,6 @@ class ROSPoseSource(PoseSource):
 
         self._sub_pose = None
         self._sub_gripper = None
-        self._rospy_initialized = False
 
     # ── PoseSource 接口 ──────────────────────────────────────────
 
@@ -91,9 +90,8 @@ class ROSPoseSource(PoseSource):
             logger.error(msg)
             raise RuntimeError(msg)
 
-        if not self._rospy_initialized:
+        if not rospy.core.is_initialized():
             rospy.init_node(self._node_name, anonymous=True)
-            self._rospy_initialized = True
 
         try:
             from data_msgs.msg import Gripper
