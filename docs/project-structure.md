@@ -117,6 +117,7 @@ tests/
 │   ├── test_scene_builder.py         # 场景组装: 双臂合并, 物体注入
 │   ├── test_mjcf_assembler.py        # MJCF: actuator 注入, TCP site 创建
 │   ├── test_camera_injector.py       # 相机: mount_type 预设, XML 注入
+│   ├── test_camera_renderer.py       # 相机: 降频计算, should_render 纯逻辑
 │   ├── test_event_trigger.py         # 触发: 延迟倒计时, 确认逻辑
 │   ├── test_joint_limits.py          # 安全: 超限检测
 │   └── test_collision_monitor.py     # 安全: 穿透检测

@@ -159,17 +159,27 @@ class TestSnapshotWithCameras:
 
 @pytest.mark.integration
 class TestTimeSynchronization:
-    def test_qpos_and_images_strictly_synchronized(self, sim_with_cameras):
-        """qpos 和图像严格来自同一次 mj_step 后的状态（ADR-0004）。
+    def test_frozen_qpos_matches_images_not_live(self, sim_with_cameras):
+        """qpos 和图像严格来自同一渲染步，不是实时物理步（ADR-0004）。
 
-        快照在渲染步冻结 qpos + images，step_count 对应冻结时的物理步。
-        两者绝不会来自不同的物理状态。
+        策略：移动机械臂后立即取两次快照（间隔极短）。如果 qpos 冻结对正确，
+        则两次快照的 qpos 相同（都来自同一个渲染步），即使实时物理状态
+        在两次调用之间已改变。如果 qpos 是实时值（错误的实现），则两次
+        qpos 会不同。
         """
         time.sleep(0.2)
-        snap = sim_with_cameras.get_snapshot()
-        assert len(snap.images) > 0
-        # step_count 是冻结步（渲染步），≥ 0 即可——首次渲染在 step 0
-        assert snap.step_count >= 0
+        # 移动到新位置，让 qpos 开始变化
+        target = np.array([0.0, 0.3, -0.3, 0.0, 0.0, 0.0])
+        sim_with_cameras.set_target_qpos(target)
+
+        # 连续两次快照——间隔极短，渲染步尚未到来
+        snap1 = sim_with_cameras.get_snapshot()
+        snap2 = sim_with_cameras.get_snapshot()
+
+        # qpos 应该是冻结值：两次相同（来自同一渲染步）
+        assert np.allclose(snap1.qpos, snap2.qpos), (
+            "两次连续快照的 qpos 不同——qpos 可能取了实时值而非冻结值"
+        )
 
     def test_no_renderer_freezes_every_step(self, sim_thread):
         """无渲染器时，每步冻结 qpos（step_count 持续递增）。"""

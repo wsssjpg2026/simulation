@@ -6,8 +6,8 @@
 从同一个 ``mjData`` 状态渲染全部相机——保证三路相机之间严格时间同步。
 
 渲染频率通过帧计数降频实现：sim 线程按 ``sim_freq`` 步进物理，
-``render_all`` 仅在 ``step_count % render_every_n == 0`` 时执行实际渲染。
-``should_render()`` 让 SimThread 在持有锁时检查是否需要渲染。
+``should_render()`` 根据各相机 fps 计算的降频间隔判断是否到期，
+到期时调用 ``render_all()`` 渲染全部相机。
 
 ``mujoco.Renderer`` 实例延迟到首次 ``render_all()`` 调用时创建，
 确保 GL 上下文绑定到 sim 线程（EGL/GLX 上下文有线程亲和性）。
@@ -51,7 +51,7 @@ class CameraRenderer:
         self._cam_ids: dict[str, int] = {}
         self._shapes: dict[str, tuple[int, int, int]] = {}
         self._render_every_n: dict[str, int] = {}
-        self._last_images: dict[str, np.ndarray | None] = {}
+        self._last_images: dict[str, np.ndarray] = {}
         self._configs: dict[str, CameraConfig] = {}
         self._initialized = False
 
@@ -64,7 +64,6 @@ class CameraRenderer:
             self._cam_ids[cfg.name] = cam_id
             self._shapes[cfg.name] = (cfg.height, cfg.width, 3)
             self._render_every_n[cfg.name] = max(1, int(round(sim_freq / cfg.fps)))
-            self._last_images[cfg.name] = None
             self._configs[cfg.name] = cfg
 
         logger.info(
@@ -113,7 +112,7 @@ class CameraRenderer:
             renderer.update_scene(data, cam_id)
             self._last_images[name] = renderer.render()
 
-        return {name: img for name, img in self._last_images.items()}
+        return dict(self._last_images)
 
     def close(self) -> None:
         """释放渲染器 GL 上下文，允许后续首次 render 时重新初始化。"""
