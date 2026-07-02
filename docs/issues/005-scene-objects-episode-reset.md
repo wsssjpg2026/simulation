@@ -14,12 +14,12 @@ PRD: docs/prd.md
 
 ## Acceptance criteria
 
-- [ ] `scene/objects.py` 支持完整声明式物体定义（box/sphere/cylinder + mesh 文件路径）
-- [ ] `scene/builder.py` 将物体层添加到场景中（第三层）
-- [ ] SimRobot 支持 reset 方法：机械臂平滑归位（PD 控制，duration_s 内执行）+ 物体位置/速度重置
-- [ ] sim_record() 在 episode 之间调用 reset（不录制 reset 阶段）
-- [ ] 测试 `tests/unit/test_scene_builder.py` 增加物体放置验证（数量、位置、类型）
-- [ ] 测试 `tests/integration/test_record_loop.py` 增加多 episode 测试：验证 episode 间物体重置
+- [x] `scene/objects.py` 支持完整声明式物体定义（box/sphere/cylinder + mesh 文件路径）
+- [x] `scene/builder.py` 将物体层添加到场景中（第三层）
+- [x] SimRobot 支持 reset 方法：机械臂平滑归位（PD 控制，duration_s 内执行）+ 物体位置/速度重置
+- [x] sim_record() 在 episode 之间调用 reset（不录制 reset 阶段）
+- [x] 测试 `tests/unit/test_scene_builder.py` 增加物体放置验证（数量、位置、类型）
+- [x] 测试 `tests/integration/test_record_loop.py` 增加多 episode 测试：验证 episode 间物体重置
 
 ## Blocked by
 

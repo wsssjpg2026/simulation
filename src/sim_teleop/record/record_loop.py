@@ -37,22 +37,24 @@ def build_features_dict(
     使用 LeRobot 惯例的向量 key：
     - observation.state：所有关节状态拼成一个向量
     - action：所有关节目标角度拼成一个向量
+    - observation.images.<name>：相机图像（shape tuple 的特征）
 
     Args:
-        observation_features: {"joint1.pos": float, ...}
+        observation_features: {"joint1.pos": float, ..., "cam_name": (H, W, C)}
         action_features: {"joint1.pos": float, ...}
 
     Returns:
-        {"observation.state": {"dtype": ..., "shape": (n,), "names": [...]},
-         "action": {"dtype": ..., "shape": (n,), "names": [...]}}
+        {"observation.state": {...}, "action": {...},
+         "observation.images.<cam>": {...}, ...}
     """
-    obs_names = list(observation_features.keys())
+    state_names = [k for k, v in observation_features.items() if v is float]
+    cam_keys = [k for k, v in observation_features.items() if isinstance(v, tuple)]
     act_names = list(action_features.keys())
-    return {
+    features: dict[str, dict] = {
         "observation.state": {
             "dtype": "float32",
-            "shape": (len(obs_names),),
-            "names": obs_names,
+            "shape": (len(state_names),),
+            "names": state_names,
         },
         "action": {
             "dtype": "float32",
@@ -60,6 +62,13 @@ def build_features_dict(
             "names": act_names,
         },
     }
+    for cam in cam_keys:
+        features[f"observation.images.{cam}"] = {
+            "dtype": "image",
+            "shape": observation_features[cam],
+            "names": None,
+        }
+    return features
 
 
 def _dict_to_vector(d: dict[str, float], keys: list[str]) -> np.ndarray:
@@ -106,7 +115,9 @@ def sim_record(
         n_episodes: 录制 episode 数上限（>1 时 episode 间自动重置）
         event_trigger: EventTrigger 实例。提供时启用事件驱动模式。
     """
-    obs_keys = list(robot.observation_features.keys())
+    obs_features = robot.observation_features
+    state_keys = [k for k, v in obs_features.items() if v is float]
+    cam_keys = [k for k, v in obs_features.items() if isinstance(v, tuple)]
     act_keys = list(robot.action_features.keys())
     frame_dt = 1.0 / fps
     # 每 ~2 秒检查一次 ROS topic 健康（fps * 2 帧 = 2 秒）
@@ -121,10 +132,8 @@ def sim_record(
 
         while episode_idx < n_episodes:
             if needs_reset:
-                if hasattr(robot, "reset"):
-                    robot.reset()
-                if hasattr(teleop, "reset_reference"):
-                    teleop.reset_reference()
+                robot.reset()
+                teleop.reset_reference()
                 logger.info("Episode %d reset complete", episode_idx)
                 needs_reset = False
 
@@ -137,14 +146,14 @@ def sim_record(
 
             if event_trigger is not None:
                 result = _record_episode_events(
-                    robot, teleop, dataset, obs_keys, act_keys,
+                    robot, teleop, dataset, state_keys, cam_keys, act_keys,
                     frame_dt, single_task, episode_idx, event_trigger,
                     health_check_interval=health_check_interval,
                 )
             else:
                 result = "end"
                 _record_episode_fixed(
-                    robot, teleop, dataset, obs_keys, act_keys,
+                    robot, teleop, dataset, state_keys, cam_keys, act_keys,
                     frame_dt, n_frames, single_task, episode_idx,
                     health_check_interval=health_check_interval,
                 )
@@ -216,13 +225,23 @@ def _record_frame(
     robot: Any,
     teleop: Any,
     dataset: Any | None,
-    obs_keys: list[str],
+    state_keys: list[str],
+    cam_keys: list[str],
     act_keys: list[str],
     single_task: str,
+    frames_recorded: int,
+    health_check_interval: int,
 ) -> None:
-    """录制单帧：step → obs → action → send → add_frame。"""
-    if hasattr(teleop, "step"):
-        teleop.step()
+    """录制单帧并按间隔触发健康检查。
+
+    step → obs → action → send → add_frame，随后当
+    ``frames_recorded % health_check_interval == 0`` 时调用 _check_pose_health。
+    将 health-check 触发逻辑下沉于此，消除 fixed/event 两循环的重复与 +1 不一致
+    （两者统一按 1-based 已录制帧数取模）。
+
+    PikaSenseTeleoperator 必含 step/check_health，无需 hasattr 防御。
+    """
+    teleop.step()
 
     obs = robot.get_observation()
     action = teleop.get_action()
@@ -230,24 +249,83 @@ def _record_frame(
 
     if dataset is not None:
         frame = {
-            "observation.state": _dict_to_vector(obs, obs_keys),
+            "observation.state": _dict_to_vector(obs, state_keys),
             "action": _dict_to_vector(sent_action, act_keys),
             "task": single_task,
         }
+        for cam in cam_keys:
+            frame[f"observation.images.{cam}"] = obs[cam]
         dataset.add_frame(frame)
+
+    if frames_recorded % health_check_interval == 0:
+        _check_pose_health(teleop)
 
 
 def _check_pose_health(teleop: Any) -> None:
-    """如果有 check_health 方法则调用，检测 ROS topic 频率/数据过期。"""
-    if hasattr(teleop, "check_health"):
-        teleop.check_health()
+    """调用 teleop.check_health() 并记录健康状态摘要。
+
+    check_health 内部已在频率/过期异常时记 WARNING；此处额外以 DEBUG
+    记录 HealthStatus 摘要（pose/gripper 频率与过期），使返回值被消费，
+    提供数据源健康可观测性。
+
+    支持两种返回类型：
+    - HealthStatus（单手 PikaSenseTeleoperator）
+    - dict[str, HealthStatus]（多手 MultiHandTeleoperator）
+    """
+    status = teleop.check_health()
+    if status is None:
+        return
+    if isinstance(status, dict):
+        for side, s in status.items():
+            if s is not None:
+                logger.debug(
+                    "Health [%s]: pose_freq=%s gripper_freq=%s "
+                    "pose_stale=%s gripper_stale=%s",
+                    side, s.pose_freq, s.gripper_freq,
+                    s.pose_stale, s.gripper_stale,
+                )
+    else:
+        logger.debug(
+            "Health: pose_freq=%s gripper_freq=%s pose_stale=%s gripper_stale=%s",
+            status.pose_freq, status.gripper_freq,
+            status.pose_stale, status.gripper_stale,
+        )
+
+
+def _log_fps(
+    episode_idx: int,
+    frame_label: int,
+    loop_start: float,
+    total_frames: int | None = None,
+) -> None:
+    """记录当前帧的实际 fps（调用方按每 30 帧触发）。
+
+    Args:
+        episode_idx: episode 索引（0-based，日志显示 +1）
+        frame_label: 当前帧编号（用于日志显示）
+        loop_start: 该帧循环起始时间（time.perf_counter）
+        total_frames: 非 None 时显示 ``frame/total`` 进度（固定帧数模式）
+    """
+    total_dt = time.perf_counter() - loop_start
+    actual_fps = 1.0 / max(total_dt, 1e-6)
+    if total_frames is not None:
+        logger.info(
+            "Episode %d: frame %d/%d (%.1f Hz)",
+            episode_idx + 1, frame_label, total_frames, actual_fps,
+        )
+    else:
+        logger.info(
+            "Episode %d: frame %d (%.1f Hz)",
+            episode_idx + 1, frame_label, actual_fps,
+        )
 
 
 def _record_episode_fixed(
     robot: Any,
     teleop: Any,
     dataset: Any | None,
-    obs_keys: list[str],
+    state_keys: list[str],
+    cam_keys: list[str],
     act_keys: list[str],
     frame_dt: float,
     n_frames: int,
@@ -259,10 +337,11 @@ def _record_episode_fixed(
     for frame_idx in range(n_frames):
         loop_start = time.perf_counter()
 
-        _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
-
-        if (frame_idx + 1) % health_check_interval == 0:
-            _check_pose_health(teleop)
+        _record_frame(
+            robot, teleop, dataset, state_keys, cam_keys, act_keys, single_task,
+            frames_recorded=frame_idx + 1,
+            health_check_interval=health_check_interval,
+        )
 
         elapsed = time.perf_counter() - loop_start
         sleep_time = frame_dt - elapsed
@@ -270,12 +349,7 @@ def _record_episode_fixed(
             time.sleep(sleep_time)
 
         if (frame_idx + 1) % 30 == 0:
-            total_dt = time.perf_counter() - loop_start
-            actual_fps = 1.0 / max(total_dt, 1e-6)
-            logger.info(
-                "Episode %d: frame %d/%d (%.1f Hz)",
-                episode_idx + 1, frame_idx + 1, n_frames, actual_fps,
-            )
+            _log_fps(episode_idx, frame_idx + 1, loop_start, n_frames)
 
     logger.info(
         "Episode %d ended (%d frames)", episode_idx + 1, n_frames,
@@ -286,7 +360,8 @@ def _record_episode_events(
     robot: Any,
     teleop: Any,
     dataset: Any | None,
-    obs_keys: list[str],
+    state_keys: list[str],
+    cam_keys: list[str],
     act_keys: list[str],
     frame_dt: float,
     single_task: str,
@@ -335,11 +410,13 @@ def _record_episode_events(
             )
             return "end"
 
-        _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
+        _record_frame(
+            robot, teleop, dataset, state_keys, cam_keys, act_keys, single_task,
+            frames_recorded=frame_idx + 1,
+            health_check_interval=health_check_interval,
+        )
 
         frame_idx += 1
-        if frame_idx % health_check_interval == 0:
-            _check_pose_health(teleop)
 
         elapsed = time.perf_counter() - loop_start
         sleep_time = frame_dt - elapsed
@@ -347,9 +424,4 @@ def _record_episode_events(
             time.sleep(sleep_time)
 
         if frame_idx % 30 == 0:
-            total_dt = time.perf_counter() - loop_start
-            actual_fps = 1.0 / max(total_dt, 1e-6)
-            logger.info(
-                "Episode %d: frame %d (%.1f Hz)",
-                episode_idx + 1, frame_idx, actual_fps,
-            )
+            _log_fps(episode_idx, frame_idx, loop_start)

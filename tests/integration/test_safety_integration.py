@@ -22,6 +22,8 @@ from sim_teleop.sim.sim_thread import SimThread
 TEST_ARM_XML = str(Path(__file__).parent.parent / "assets" / "test_arm_6dof.xml")
 JOINT_NAMES = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]
 
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture
 def model():
@@ -106,6 +108,52 @@ class TestSimThreadJointLimitIntegration:
         ]
         assert len(qpos_debugs) > 0, "DEBUG qpos not logged without monitor"
 
+    def test_debug_log_includes_target_qpos(self, model, caplog):
+        """Issue 008 spec 第 18 行：DEBUG 应同时记录目标位姿（target qpos）。
+
+        sim 线程每次 set_target_qpos 下发的目标此前从未记入 DEBUG。
+        """
+        qpos_adr = np.array([0, 1, 2, 3, 4, 5], dtype=int)
+        sim = SimThread(
+            model,
+            debug_log_interval=1,
+            debug_qpos_adr=qpos_adr,
+        )
+        target = model.qpos0.copy()
+        target[:6] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+        sim.set_target_qpos(target)
+
+        with caplog.at_level("DEBUG"):
+            sim.start()
+            time.sleep(0.05)
+            sim.stop()
+
+        debugs = [
+            r for r in caplog.records
+            if r.levelname == "DEBUG" and "Sim qpos" in r.message
+        ]
+        assert len(debugs) > 0
+        assert "target" in debugs[0].message
+
+    def test_no_debug_log_when_qpos_adr_none(self, model, caplog):
+        """debug_qpos_adr=None 时不记 DEBUG qpos 日志。
+
+        Issue 008 review N1：此前的 fallback（debug_adr 回退到
+        joint_limit_monitor.qpos_adr）已删除——该分支未覆盖且与 docstring
+        「独立于 safety monitor」自相矛盾。此处固化删除后的行为契约。
+        """
+        sim = SimThread(model, debug_log_interval=1)  # debug_qpos_adr 默认 None
+        with caplog.at_level("DEBUG"):
+            sim.start()
+            time.sleep(0.05)
+            sim.stop()
+
+        qpos_debugs = [
+            r for r in caplog.records
+            if r.levelname == "DEBUG" and "Sim qpos" in r.message
+        ]
+        assert len(qpos_debugs) == 0, "不应在 debug_qpos_adr=None 时记 DEBUG qpos"
+
 
 class TestSimThreadCollisionIntegration:
     """SimThread 每隔 N 步检查碰撞穿透。"""
@@ -119,6 +167,45 @@ class TestSimThreadCollisionIntegration:
         )
         assert sim._collision_monitor is monitor
         sim.stop()
+
+    def test_penetration_warning_logged(self, caplog):
+        """sim 线程检测到穿透应记录含物体名/深度的 'Penetration' WARNING。
+
+        Issue 008 review HARD：穿透 WARNING 文案此前无断言。
+        """
+        xml = """
+        <mujoco model="penetration_warn">
+          <option timestep="0.002" gravity="0 0 0"/>
+          <worldbody>
+            <geom name="box_a" type="box" size="0.1 0.1 0.1" pos="0 0 0"/>
+            <body name="body_b" pos="0.05 0 0">
+              <freejoint/>
+              <geom name="box_b" type="box" size="0.1 0.1 0.1"/>
+            </body>
+          </worldbody>
+        </mujoco>
+        """
+        pen_model = mujoco.MjModel.from_xml_string(xml)
+        monitor = CollisionMonitor(pen_model, warning_threshold=0.001)
+        sim = SimThread(
+            pen_model,
+            collision_monitor=monitor,
+            safety_check_interval=1,
+        )
+        with caplog.at_level("WARNING"):
+            sim.start()
+            time.sleep(0.05)
+            sim.stop()
+
+        pen_warnings = [
+            r for r in caplog.records
+            if r.levelname == "WARNING" and "Penetration" in r.message
+        ]
+        assert len(pen_warnings) > 0, "No penetration WARNING logged"
+        # 文案应含物体名与深度
+        msg = pen_warnings[0].message
+        assert "box_a" in msg or "box_b" in msg
+        assert "depth=" in msg
 
 
 class TestSimRobotSafetyIntegration:

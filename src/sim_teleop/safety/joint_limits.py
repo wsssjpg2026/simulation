@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Literal
 
 import mujoco
 import numpy as np
@@ -30,7 +31,21 @@ class JointLimitViolation:
     joint_name: str
     value: float
     limit: float
-    kind: str  # "lower" | "upper"
+    kind: Literal["lower", "upper"]
+
+    def format_warning(self, tag: str) -> str:
+        """生成统一的超限 WARNING 文本。
+
+        Args:
+            tag: 来源标签，区分触发点（如 ``"sim"`` 线程 / ``"IK"`` 预检）
+
+        Returns:
+            形如 ``Joint limit [sim]: joint1 value=4.0000 upper limit=3.1400``
+        """
+        return (
+            f"Joint limit [{tag}]: {self.joint_name} "
+            f"value={self.value:.4f} {self.kind} limit={self.limit:.4f}"
+        )
 
 
 class JointLimitMonitor:
@@ -55,6 +70,7 @@ class JointLimitMonitor:
         self._joint_names = list(joint_names)
         custom_limits = custom_limits or {}
         self._limits: dict[str, tuple[float, float]] = {}
+        self._skip: set[str] = set()
 
         qpos_adr: list[int] = []
         for name in joint_names:
@@ -64,22 +80,32 @@ class JointLimitMonitor:
             qpos_adr.append(int(model.jnt_qposadr[jid]))
             if name in custom_limits and custom_limits[name] is not None:
                 self._limits[name] = custom_limits[name]
-            else:
+            elif model.jnt_limited[jid]:
                 low = float(model.jnt_range[jid, 0])
                 high = float(model.jnt_range[jid, 1])
                 self._limits[name] = (low, high)
+            else:
+                logger.warning(
+                    "Joint '%s' is unlimited (no MJCF range); "
+                    "skipping limit checks for it",
+                    name,
+                )
+                self._skip.add(name)
 
         self._qpos_adr = np.array(qpos_adr, dtype=int)
 
         logger.debug(
             "JointLimitMonitor initialized for %d joints: %s",
             len(self._joint_names),
-            {n: self._limits[n] for n in self._joint_names},
+            self._limits,
         )
 
     @property
     def limits(self) -> dict[str, tuple[float, float]]:
-        """已解析的关节限位字典（自定义覆盖 + MJCF 自动读取后）。"""
+        """已解析的关节限位字典（自定义覆盖 + MJCF 自动读取后）。
+
+        未声明 ``limited`` 的关节不在此字典中（其限位检测被跳过）。
+        """
         return dict(self._limits)
 
     @property
@@ -106,6 +132,8 @@ class JointLimitMonitor:
             )
         violations: list[JointLimitViolation] = []
         for name, value in zip(self._joint_names, qpos_values):
+            if name in self._skip:
+                continue
             low, high = self._limits[name]
             val = float(value)
             if val < low:
@@ -117,3 +145,14 @@ class JointLimitMonitor:
                     JointLimitViolation(name, val, high, "upper")
                 )
         return violations
+
+    def check_full(self, full_qpos: np.ndarray) -> list[JointLimitViolation]:
+        """从完整 qpos 向量中提取受监控关节并检查超限。
+
+        封装 ``qpos_adr`` 索引细节，避免调用方深入 monitor 内部
+        （Feature Envy 修复）。等价于 ``check(full_qpos[qpos_adr])``。
+
+        Args:
+            full_qpos: 完整 qpos 向量（长度 = model.nq）
+        """
+        return self.check(full_qpos[self._qpos_adr])

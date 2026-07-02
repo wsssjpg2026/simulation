@@ -28,6 +28,14 @@ class PenetrationViolation:
     geom2_name: str
     depth: float
 
+    def format_warning(self) -> str:
+        """生成统一的穿透 WARNING 文本。
+
+        Returns:
+            形如 ``Penetration: box_a <-> box_b, depth=0.0123m``
+        """
+        return f"Penetration: {self.geom1_name} <-> {self.geom2_name}, depth={self.depth:.4f}m"
+
 
 class CollisionMonitor:
     """物体穿透检测器。

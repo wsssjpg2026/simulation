@@ -34,8 +34,8 @@ dev = [
 ]
 
 [project.scripts]
-sim-teleop-record = "sim_teleop.cli:record"
-sim-teleop-teleoperate = "sim_teleop.cli:teleoperate"
+sim-teleop-record = "sim_teleop.cli:record_entry"
+sim-teleop-teleoperate = "sim_teleop.cli:teleoperate_entry"
 
 [tool.setuptools.packages.find]
 where = ["src"]

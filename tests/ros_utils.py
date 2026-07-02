@@ -1,4 +1,7 @@
-"""ROS topic 可用性检测 + skip 辅助（Issue 008）。
+"""ROS topic 可用性检测 + skip 辅助。
+
+归属说明：本文件服务于真机 ROS 集成测试（未来 ROS bring-up issue），
+非 Issue 008（安全监控 + 结构化日志）范畴。在 Issue 008 review 中标记为范围蔓延。
 
 当 Pika Sense topic 不存在时，测试自动跳过并提示用户正确的启动方式。
 """

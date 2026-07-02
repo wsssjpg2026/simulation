@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import mujoco
 import numpy as np
@@ -19,6 +19,7 @@ import pytest
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
 from sim_teleop.events.mock_trigger import MockEventTrigger
+from sim_teleop.pose.base import HealthStatus
 from sim_teleop.pose.mock_source import MockPoseSource
 from sim_teleop.record.record_loop import build_features_dict, sim_record
 from sim_teleop.robots.sim_robot import SimRobot
@@ -638,3 +639,56 @@ class TestSimRecordWithEventTrigger:
                 n_episodes=1, event_trigger=trigger,
             )
             assert dataset.meta.total_episodes == 0
+
+
+# ── 健康检查派发测试 (Issue 008 review: health_check_interval 无测试) ─────
+
+
+def _make_mock_pipeline():
+    """构造 mock robot + teleop（无需 MuJoCo/ROS），用于验证 sim_record 派发。"""
+    robot = MagicMock()
+    robot.observation_features = {"j1.pos": float}
+    robot.action_features = {"j1.pos": float}
+    robot.get_observation.return_value = {"j1.pos": 0.0}
+    robot.send_action.return_value = {"j1.pos": 0.0}
+    teleop = MagicMock()
+    teleop.check_health.return_value = HealthStatus()
+    return robot, teleop
+
+
+@pytest.mark.integration
+class TestHealthCheckDispatch:
+    """验证 sim_record 录制过程中按 health_check_interval 间隔触发健康检查。
+
+    Issue 008 review HARD 违规：record_loop.py 的 health_check_interval 派发
+    逻辑此前无任何用例覆盖。
+    """
+
+    def test_check_health_called_at_interval_during_fixed_recording(self):
+        """无 EventTrigger：每 health_check_interval 帧调用一次 check_health。
+
+        health_check_interval = max(1, fps*2) = 60；n_frames=130 → frame 60、120 各一次。
+        """
+        robot, teleop = _make_mock_pipeline()
+        sim_record(robot, teleop, dataset=None, fps=30, n_frames=130)
+
+        assert teleop.check_health.call_count == 2
+
+    def test_check_health_called_at_interval_during_event_recording(self):
+        """有 EventTrigger：事件驱动录制同样按间隔派发 check_health。"""
+        robot, teleop = _make_mock_pipeline()
+        # start → 130 帧 None → end，end_delay_s=0 立即结束
+        events = ["start"] + [None] * 130 + ["end"]
+        trigger = MockEventTrigger(events, end_delay_s=0.0)
+
+        sim_record(robot, teleop, dataset=None, fps=30, event_trigger=trigger)
+
+        # 事件模式下 frame_idx 从 1 开始计数，frame_idx % 60 == 0 → 60、120
+        assert teleop.check_health.call_count == 2
+
+    def test_short_recording_does_not_call_check_health(self):
+        """录制帧数不足一个间隔时，check_health 不被调用。"""
+        robot, teleop = _make_mock_pipeline()
+        sim_record(robot, teleop, dataset=None, fps=30, n_frames=30)
+        # 30 < 60 → 0 次
+        assert teleop.check_health.call_count == 0

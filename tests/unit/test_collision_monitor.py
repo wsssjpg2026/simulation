@@ -113,6 +113,21 @@ class TestViolationDataclass:
         assert v.depth == 0.005
 
 
+class TestFormatWarning:
+    """format_warning() 统一穿透 WARNING 文案（对称 JointLimitViolation）。"""
+
+    def test_format_penetration_warning(self):
+        v = PenetrationViolation("box_a", "box_b", 0.0123)
+        assert v.format_warning() == (
+            "Penetration: box_a <-> box_b, depth=0.0123m"
+        )
+
+    def test_format_preserves_prefix(self):
+        """统一格式须保留 'Penetration' 前缀（集成测试依赖此断言）。"""
+        v = PenetrationViolation("g1", "g2", 0.001)
+        assert "Penetration" in v.format_warning()
+
+
 class TestNegativeThreshold:
     def test_negative_threshold_raises(self, penetration_model_data):
         model, _ = penetration_model_data

@@ -111,7 +111,12 @@ def teardown_logging() -> None:
         handler.close()
     root.handlers.clear()
 
-    # 重置被 setup_logging 设置过级别的子 logger
+    # 重置被 setup_logging(module_levels=...) 显式设置过级别的子 logger，
+    # 使其 level 回到 NOTSET（重新继承 root），避免跨测试/跨运行的状态泄漏。
+    # 此处遍历 root.manager.loggerDict——这是 logging 模块的内部注册表，
+    # 持有所有曾被 getLogger() 获取过的子 logger（含 Placeholder 占位项，
+    # 故用 isinstance 过滤出真正的 Logger）。属对 logging 内部结构的合理依赖，
+    # 标准库未提供「重置全部子 logger 级别」的公开 API。
     manager = root.manager
     for name, logger_obj in manager.loggerDict.items():
         if isinstance(logger_obj, logging.Logger):

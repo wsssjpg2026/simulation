@@ -4,46 +4,299 @@
 - sim-teleop-record: 数据采集录制
 - sim-teleop-teleoperate: 纯遥操（不录制）
 
-当前为骨架，后续 issue 填充实际逻辑。
+解析 --robot.scene_path / --teleop.pose_source.type 等 LeRobot 风格点分参数，
+通过 factory 构建组件后调用 sim_record。
 """
 
 from __future__ import annotations
 
+import argparse
+import logging
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from sim_teleop.logging_config import setup_logging
+from sim_teleop.record.record_loop import sim_record
+
+logger = logging.getLogger(__name__)
 
 
-def _init_logging(dataset_name: str | None = None, log_dir: str | Path | None = None) -> None:
+@dataclass
+class LoggingOptions:
+    """日志初始化选项（收敛 dataset_name + module_levels 的 Data Clump）。
+
+    Attributes:
+        dataset_name: 数据集名（决定日志路径 ``data/<dataset>/logs/``）；
+            None 时落地 ``data/default/logs/``
+        module_levels: 按模块过滤（spec 第 17 行）；None 时无过滤
+    """
+
+    dataset_name: str | None = None
+    module_levels: dict[str, str] | None = None
+
+
+@dataclass
+class RecordConfig:
+    """录制配置（从 CLI 点分参数解析）。
+
+    Attributes:
+        scene_path: 场景 YAML 路径（必填）
+        pose_source_type: 位姿源类型 "ros" 或 "mock"
+        repo_id: LeRobotDataset repo id
+        root: 数据集本地根目录
+        fps: 控制帧率
+        n_frames: 每 episode 帧数（event 模式下忽略）
+        n_episodes: episode 数上限
+        task: 任务标签
+        use_videos: 是否用 mp4 存储相机视频
+        use_keyboard: 是否启用键盘 EventTrigger
+        start_delay_s: 开始倒计时秒数
+        end_delay_s: 结束缓冲秒数
+        confirm: episode 后是否确认保留
+        record_dataset: 是否写入数据集（teleoperate 模式为 False）
+    """
+
+    scene_path: str | None = None
+    pose_source_type: str = "ros"
+    repo_id: str = "sim_teleop/jaka_dual"
+    root: str | None = None
+    fps: int = 30
+    n_frames: int = 100
+    n_episodes: int = 1
+    task: str = "teleop"
+    use_videos: bool = True
+    use_keyboard: bool = True
+    start_delay_s: float = 3.0
+    end_delay_s: float = 0.0
+    confirm: bool = False
+    record_dataset: bool = True
+
+
+def _init_logging(
+    opts: LoggingOptions,
+    log_dir: str | Path | None = None,
+) -> None:
     """初始化结构化日志（文件 + 终端双输出）。
 
-    默认日志目录为 data/<dataset>/logs/，按 Issue 008 spec 要求。
+    默认日志目录为 ``data/<dataset>/logs/``，按 Issue 008 spec 要求。
+    ``opts.module_levels`` 透传给 setup_logging，支持按模块过滤（spec 第 17 行）。
     """
     if log_dir is None:
-        name = dataset_name or "default"
+        name = opts.dataset_name or "default"
         log_dir = Path("data") / name / "logs"
-    setup_logging(log_dir=log_dir)
+    setup_logging(log_dir=log_dir, module_levels=opts.module_levels)
 
 
-def record():
-    """启动数据采集录制。后续 issue 实现。"""
-    _init_logging()
-    raise NotImplementedError("sim-teleop-record 将在后续 issue 中实现")
+def record(opts: LoggingOptions | None = None, cfg: RecordConfig | None = None) -> None:
+    """启动数据采集录制。
+
+    Args:
+        opts: 日志选项
+        cfg: 录制配置；None 时从 sys.argv 解析
+    """
+    opts = opts or LoggingOptions()
+    if cfg is None:
+        cfg = _parse_record_config(sys.argv[1:])
+    _init_logging(opts)
+    _run_pipeline(cfg)
 
 
-def teleoperate():
-    """启动纯遥操（不录制）。后续 issue 实现。"""
-    _init_logging()
-    raise NotImplementedError("sim-teleop-teleoperate 将在后续 issue 中实现")
+def teleoperate(opts: LoggingOptions | None = None, cfg: RecordConfig | None = None) -> None:
+    """启动纯遥操（不录制数据集）。
+
+    Args:
+        opts: 日志选项
+        cfg: 录制配置；None 时从 sys.argv 解析，record_dataset 强制为 False
+    """
+    opts = opts or LoggingOptions()
+    if cfg is None:
+        cfg = _parse_record_config(sys.argv[1:])
+    cfg.record_dataset = False
+    _init_logging(opts)
+    _run_pipeline(cfg)
 
 
-if __name__ == "__main__":
-    cmd = sys.argv[1] if len(sys.argv) > 1 else "record"
+def _run_pipeline(cfg: RecordConfig) -> None:
+    """构建组件并运行 sim_record 管线。"""
+    from sim_teleop.factory import build_dataset, build_robot, build_teleop, build_trigger
+
+    if not cfg.scene_path:
+        raise ValueError(
+            "--robot.scene_path is required. "
+            "Example: sim-teleop-record --robot.scene_path=configs/jaka_dual_table.yaml"
+        )
+
+    logger.info(
+        "Starting pipeline: scene=%s, pose_source=%s, dataset=%s",
+        cfg.scene_path,
+        cfg.pose_source_type,
+        cfg.record_dataset,
+    )
+
+    robot = build_robot(cfg.scene_path)
+    teleop = build_teleop(cfg.scene_path, cfg.pose_source_type)
+    trigger = build_trigger(
+        use_keyboard=cfg.use_keyboard,
+        start_delay_s=cfg.start_delay_s,
+        end_delay_s=cfg.end_delay_s,
+        confirm=cfg.confirm,
+    )
+
+    robot.connect()
+    teleop.connect()
+
+    dataset = None
+    if cfg.record_dataset:
+        dataset = build_dataset(
+            robot,
+            repo_id=cfg.repo_id,
+            root=cfg.root,
+            fps=cfg.fps,
+            use_videos=cfg.use_videos,
+        )
+
+    try:
+        sim_record(
+            robot,
+            teleop,
+            dataset=dataset,
+            fps=cfg.fps,
+            n_frames=cfg.n_frames,
+            n_episodes=cfg.n_episodes,
+            single_task=cfg.task,
+            event_trigger=trigger,
+        )
+    finally:
+        teleop.disconnect()
+        robot.disconnect()
+
+
+def _parse_module_levels(pairs: list[str] | None) -> dict[str, str] | None:
+    """解析 ``--module-level`` 重复选项为字典。
+
+    Args:
+        pairs: 形如 ``["rospy:WARNING", "sim:DEBUG"]`` 的列表
+
+    Returns:
+        ``{"rospy": "WARNING", "sim": "DEBUG"}``；输入为空/None 时返回 None
+
+    Raises:
+        ValueError: 任一条目不含 ``:`` 分隔符
+    """
+    if not pairs:
+        return None
+    result: dict[str, str] = {}
+    for p in pairs:
+        if ":" not in p:
+            raise ValueError(
+                f"Invalid --module-level '{p}', expected format module:LEVEL"
+            )
+        mod, _, lvl = p.partition(":")
+        result[mod] = lvl
+    return result
+
+
+def _parse_opts(opts: list[str]) -> LoggingOptions:
+    """解析 ``--dataset``/``--module-level`` 选项为 LoggingOptions。"""
+    parser = argparse.ArgumentParser(prog="sim-teleop", add_help=False)
+    parser.add_argument(
+        "--dataset", default=None, help="数据集名（日志路径 data/<dataset>/logs/）"
+    )
+    parser.add_argument(
+        "--module-level",
+        action="append",
+        default=None,
+        help="按模块过滤，格式 module:LEVEL（如 rospy:WARNING），可重复",
+    )
+    ns = parser.parse_known_args(opts)[0]
+    return LoggingOptions(
+        dataset_name=ns.dataset,
+        module_levels=_parse_module_levels(ns.module_level),
+    )
+
+
+def _parse_record_config(opts: list[str]) -> RecordConfig:
+    """解析 LeRobot 风格点分 CLI 参数为 RecordConfig。"""
+    parser = argparse.ArgumentParser(prog="sim-teleop-record", add_help=False, allow_abbrev=False)
+    parser.add_argument("--robot.scene_path", dest="scene_path", default=None)
+    parser.add_argument(
+        "--teleop.pose_source.type", dest="pose_source_type", default="ros"
+    )
+    parser.add_argument("--dataset.repo_id", dest="repo_id", default="sim_teleop/jaka_dual")
+    parser.add_argument("--dataset.root", dest="root", default=None)
+    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--n-frames", dest="n_frames", type=int, default=100)
+    parser.add_argument("--n-episodes", dest="n_episodes", type=int, default=1)
+    parser.add_argument("--task", default="teleop")
+    parser.add_argument(
+        "--no-videos", dest="use_videos", action="store_false", default=True
+    )
+    parser.add_argument(
+        "--no-keyboard", dest="use_keyboard", action="store_false", default=True
+    )
+    parser.add_argument("--start-delay", dest="start_delay_s", type=float, default=3.0)
+    parser.add_argument("--end-delay", dest="end_delay_s", type=float, default=0.0)
+    parser.add_argument(
+        "--confirm", action="store_true", default=False
+    )
+    ns = parser.parse_known_args(opts)[0]
+    return RecordConfig(
+        scene_path=ns.scene_path,
+        pose_source_type=ns.pose_source_type,
+        repo_id=ns.repo_id,
+        root=ns.root,
+        fps=ns.fps,
+        n_frames=ns.n_frames,
+        n_episodes=ns.n_episodes,
+        task=ns.task,
+        use_videos=ns.use_videos,
+        use_keyboard=ns.use_keyboard,
+        start_delay_s=ns.start_delay_s,
+        end_delay_s=ns.end_delay_s,
+        confirm=ns.confirm,
+    )
+
+
+def _main(argv: list[str] | None = None) -> None:
+    """命令行派发（可测试核心）。
+
+    解析命令（record/teleoperate）与选项，贯通到 record/teleoperate → _init_logging，
+    使 spec 第 17 行「按模块过滤」与第 21 行「``data/<dataset>/logs``」生效。
+
+    Args:
+        argv: 参数列表（不含程序名）；None 时取 sys.argv[1:]
+    """
+    args = sys.argv[1:] if argv is None else argv
+    # 命令为首个非选项参数；缺省/以 - 开头时默认 record
+    if not args or args[0].startswith("-"):
+        cmd, opts = "record", args
+    else:
+        cmd, opts = args[0], args[1:]
+
+    log_opts = _parse_opts(opts)
     if cmd == "record":
-        record()
+        record(log_opts)
     elif cmd == "teleoperate":
-        teleoperate()
+        teleoperate(log_opts)
     else:
         print(f"Unknown command: {cmd}. Use 'record' or 'teleoperate'.")
         sys.exit(1)
+
+
+def record_entry() -> None:
+    """console_scripts 入口（sim-teleop-record）：从 sys.argv 解析并派发到 record。
+
+    setuptools console_scripts 零参调用目标函数，故 sys.argv 中的
+    --dataset/--module-level 必须由此入口解析（否则 spec 第 17/21 行生产失效）。
+    """
+    _main(["record", *sys.argv[1:]])
+
+
+def teleoperate_entry() -> None:
+    """console_scripts 入口（sim-teleop-teleoperate）：从 sys.argv 解析并派发到 teleoperate。"""
+    _main(["teleoperate", *sys.argv[1:]])
+
+
+if __name__ == "__main__":
+    _main()

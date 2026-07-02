@@ -22,8 +22,10 @@ robot:
 
   arms:
     left:
+      # 源 MJCF 中的关节名（已加 _l 后缀，由 MjcfAssembler 自动生成）
       joints: ["joint_1_l", "joint_2_l", "joint_3_l", "joint_4_l", "joint_5_l", "joint_6_l"]
-      ee_body: "link_6_l"             # 末端 link body 名（框架在此自动创建 TCP site）
+      # 末端 link body 名（源 MJCF 中的无后缀名称，框架自动加 _l 后缀并创建 TCP site）
+      ee_body: "Link_6"
       gripper_joint: "gripper_joint_l"
       gripper_range: [0.0, 0.098]     # Pika 夹爪 distance (米) → MuJoCo ctrlrange 映射
       motion_scale: 1.0               # 运动缩放因子 (1.0 = 1:1)
@@ -31,7 +33,7 @@ robot:
 
     right:
       joints: ["joint_1_r", "joint_2_r", "joint_3_r", "joint_4_r", "joint_5_r", "joint_6_r"]
-      ee_body: "link_6_r"
+      ee_body: "Link_6"
       gripper_joint: "gripper_joint_r"
       gripper_range: [0.0, 0.098]
       motion_scale: 1.0
@@ -93,7 +95,7 @@ cameras:
   # 左腕部相机
   left_wrist:
     mount_type: "wrist"            # wrist | fixed | custom
-    mount_body: "link_6_l"         # 挂载到末端 link
+    mount_body: "Link_6_l"         # 挂载到末端 link（组装后带后缀的 body 名）
     width: 640
     height: 480
     fps: 30
@@ -101,7 +103,7 @@ cameras:
   # 右腕部相机
   right_wrist:
     mount_type: "wrist"
-    mount_body: "link_6_r"
+    mount_body: "Link_6_r"
     width: 640
     height: 480
     fps: 30

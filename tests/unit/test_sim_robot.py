@@ -195,6 +195,110 @@ class TestSceneConfigLoad:
         robot.disconnect()
 
 
+class TestDualArmControl:
+    """双臂控制：SimRobot 同时控制两臂，返回 12 维关节角度（Issue 009）。"""
+
+    @pytest.fixture
+    def dual_robot(self):
+        cfg = {
+            "robot": {
+                "mjcf_path": TEST_ARM_XML,
+                "mode": "dual",
+                "dual_arm_layout": {
+                    "left": {"pos": [-0.3, 0.3, 0.0]},
+                    "right": {"pos": [-0.3, -0.3, 0.0]},
+                },
+                "arms": {
+                    "left": {
+                        "ee_body": "hand",
+                        "joints": ["joint1_l", "joint2_l", "joint3_l",
+                                   "joint4_l", "joint5_l", "joint6_l"],
+                    },
+                    "right": {
+                        "ee_body": "hand",
+                        "joints": ["joint1_r", "joint2_r", "joint3_r",
+                                   "joint4_r", "joint5_r", "joint6_r"],
+                    },
+                },
+                "reset": {
+                    "type": "smooth_home",
+                    "duration_s": 0.2,
+                    "home_qpos": {"left": [0.0] * 6, "right": [0.0] * 6},
+                },
+            },
+            "scene": {},
+        }
+        robot = SimRobot(scene_config=cfg)
+        robot.connect()
+        yield robot
+        robot.disconnect()
+
+    def test_observation_has_12_joints(self, dual_robot):
+        """双臂 observation 包含 12 个关节（6×2）。"""
+        obs = dual_robot.get_observation()
+        assert len(obs) == 12
+        assert "joint1_l.pos" in obs
+        assert "joint6_r.pos" in obs
+
+    def test_action_features_has_12_joints(self, dual_robot):
+        """双臂 action_features 包含 12 个关节。"""
+        features = dual_robot.action_features
+        assert len(features) == 12
+
+    def test_send_action_per_arm_returns_12(self, dual_robot):
+        """per-arm action 格式：{"left": {...}, "right": {...}} 返回 12 维。"""
+        action = {
+            "left": {
+                "delta_pos": np.array([0.02, 0.0, 0.0]),
+                "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]),
+                "gripper": 0.5,
+            },
+            "right": {
+                "delta_pos": np.array([-0.02, 0.0, 0.0]),
+                "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]),
+                "gripper": 0.3,
+            },
+        }
+        result = dual_robot.send_action(action)
+        assert len(result) == 12
+        for key, val in result.items():
+            assert key.endswith(".pos")
+            assert np.isfinite(val)
+
+    def test_send_action_arms_independent(self, dual_robot):
+        """左臂运动不影响右臂目标（两臂 IK 独立）。"""
+        action_left = {
+            "left": {
+                "delta_pos": np.array([0.05, 0.0, 0.0]),
+                "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]),
+                "gripper": 0.5,
+            },
+            "right": {
+                "delta_pos": np.array([0.0, 0.0, 0.0]),
+                "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]),
+                "gripper": 0.5,
+            },
+        }
+        result = dual_robot.send_action(action_left)
+        left_vals = [v for k, v in result.items() if "_l.pos" in k]
+        right_vals = [v for k, v in result.items() if "_r.pos" in k]
+        assert any(abs(v) > 0.01 for v in left_vals), "左臂未响应左臂 delta"
+        assert all(abs(v) < 0.05 for v in right_vals), "右臂不应受左臂 delta 影响"
+
+    def test_reset_reference_locks_both_arms(self, dual_robot):
+        """reset_reference 同时锁定两臂的 T_zero。"""
+        dual_robot.reset_reference()
+        # send_action 不会因 T_zero=None 报错
+        action = {
+            "left": {"delta_pos": np.array([0.0, 0.0, 0.0]),
+                     "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]), "gripper": 0.5},
+            "right": {"delta_pos": np.array([0.0, 0.0, 0.0]),
+                      "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]), "gripper": 0.5},
+        }
+        result = dual_robot.send_action(action)
+        assert len(result) == 12
+
+
 class TestReset:
     """SimRobot.reset() — 平滑归位 + 物体重置 + 重锁 T_zero (Issue 005)。"""
 

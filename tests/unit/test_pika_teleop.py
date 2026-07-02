@@ -3,10 +3,14 @@
 验证增量控制逻辑：get_action() 返回 ΔT（ADR-0002），不依赖具体机械臂。
 """
 
+from unittest.mock import MagicMock
+
 import numpy as np
 import pytest
 
+from sim_teleop.pose.base import HealthStatus
 from sim_teleop.pose.mock_source import MockPoseSource
+from sim_teleop.pose.ros_source import ROSPoseSource
 from sim_teleop.teleoperators.pika_teleop import PikaSenseTeleoperator
 
 
@@ -155,3 +159,33 @@ class TestStep:
         teleop.connect()
         teleop.step()
         teleop.get_action()  # should not raise
+
+
+class TestCheckHealth:
+    """check_health() 委托 pose_source，统一健康检查入口（Issue 008）。"""
+
+    def test_delegates_to_pose_source_check_health(self):
+        """pose_source.check_health() 结果原样透传（HealthStatus）。"""
+        health = HealthStatus(pose_freq=30.0, gripper_freq=28.0, pose_stale=False)
+        source = MagicMock()
+        source.check_health.return_value = health
+
+        teleop = PikaSenseTeleoperator(source)
+        assert teleop.check_health() == health
+        source.check_health.assert_called_once()
+
+    def test_ros_source_returns_health_status(self):
+        """ROSPoseSource 覆盖 check_health，返回 HealthStatus。"""
+        source = ROSPoseSource(side="left")
+        teleop = PikaSenseTeleoperator(source)
+        result = teleop.check_health()
+        assert isinstance(result, HealthStatus)
+
+    def test_default_pose_source_returns_none(self):
+        """PoseSource 默认 check_health 返回 None（无监控的源，如 MockPoseSource）。
+
+        N1-new：PoseSource 基类提供默认实现，pika_teleop 直接调用无需 hasattr。
+        """
+        source = MockPoseSource(_make_trajectory([(np.zeros(3), np.array([1.0, 0, 0, 0]))]))
+        teleop = PikaSenseTeleoperator(source)
+        assert teleop.check_health() is None

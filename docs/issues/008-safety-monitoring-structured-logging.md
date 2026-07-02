@@ -22,15 +22,15 @@ PRD: docs/prd.md
 
 ## Acceptance criteria
 
-- [ ] `safety/joint_limits.py`：关节超限检测，可配置阈值（null 时从 MJCF 自动读取），超限返回违规关节列表
-- [ ] `safety/collision_monitor.py`：物体穿透检测，超过阈值返回穿透物体对列表
-- [ ] `logging_config.py`：文件 + 终端双输出配置，日志文件在 `data/<dataset>/logs/` 下
-- [ ] SimRobot sim 线程每步（或可配置频率）调用安全检测
-- [ ] 安全违规记录 WARNING 级别日志，包含关节名/物体名/违规值
-- [ ] IK 求解时间记录到 DEBUG（可配置采样频率）
-- [ ] ROS topic 频率监控（ROSPoseSource 中），异常时 WARNING
-- [ ] 测试 `tests/unit/test_joint_limits.py`：超限检测正确性
-- [ ] 测试 `tests/unit/test_collision_monitor.py`：穿透检测正确性
+- [x] `safety/joint_limits.py`：关节超限检测，可配置阈值（null 时从 MJCF 自动读取），超限返回违规关节列表
+- [x] `safety/collision_monitor.py`：物体穿透检测，超过阈值返回穿透物体对列表
+- [x] `logging_config.py`：文件 + 终端双输出配置，日志文件在 `data/<dataset>/logs/` 下
+- [x] SimRobot sim 线程每步（或可配置频率）调用安全检测
+- [x] 安全违规记录 WARNING 级别日志，包含关节名/物体名/违规值
+- [x] IK 求解时间记录到 DEBUG（可配置采样频率）
+- [x] ROS topic 频率监控（ROSPoseSource 中），异常时 WARNING
+- [x] 测试 `tests/unit/test_joint_limits.py`：超限检测正确性
+- [x] 测试 `tests/unit/test_collision_monitor.py`：穿透检测正确性
 
 ## Blocked by
 

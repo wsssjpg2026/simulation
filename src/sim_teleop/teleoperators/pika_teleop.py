@@ -14,7 +14,7 @@ import mujoco
 import numpy as np
 
 from sim_teleop.math.transforms import compute_delta, quat_to_matrix
-from sim_teleop.pose.base import PoseSource
+from sim_teleop.pose.base import HealthStatus, PoseSource
 
 logger = logging.getLogger(__name__)
 
@@ -76,11 +76,11 @@ class PikaSenseTeleoperator:
     def step(self) -> None:
         """推进输入设备一帧。
 
-        真实设备（ROS）中为 no-op（位姿通过回调异步更新）。
-        Mock 设备中委托给 pose_source.advance()。
+        实时源（ROS）默认 no-op（位姿通过回调异步更新）；
+        回放源（Mock）覆盖 advance() 推进帧。PoseSource 基类提供默认
+        实现，故无需 hasattr 防御。
         """
-        if hasattr(self._pose_source, "advance"):
-            self._pose_source.advance()
+        self._pose_source.advance()
 
     def reset_reference(self) -> None:
         """锁定当前位姿为基准 T_begin（episode 开始时调用）。"""
@@ -117,15 +117,16 @@ class PikaSenseTeleoperator:
     def send_feedback(self, feedback: dict) -> None:
         pass
 
-    def check_health(self) -> dict[str, float | bool | None] | None:
-        """委托 pose_source.check_health()，如果可用。
+    def check_health(self) -> HealthStatus | None:
+        """委托 pose_source.check_health()。
+
+        PoseSource 基类提供默认实现（无监控时返回 None），
+        故无需 hasattr 防御。
 
         Returns:
-            健康状态字典，或 None（pose_source 无 check_health 时）
+            HealthStatus，或 None（pose_source 无健康监控时）
         """
-        if hasattr(self._pose_source, "check_health"):
-            return self._pose_source.check_health()
-        return None
+        return self._pose_source.check_health()
 
     def disconnect(self) -> None:
         self._pose_source.disconnect()

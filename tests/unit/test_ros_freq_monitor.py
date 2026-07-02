@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from sim_teleop.pose.base import HealthStatus
 from sim_teleop.pose.ros_source import ROSPoseSource
 
 
@@ -92,14 +93,13 @@ class TestCheckHealth:
         stale_warnings = [w for w in warnings if "data stale" in w.message]
         assert len(stale_warnings) == 0
 
-    def test_returns_dict(self, source):
+    def test_returns_health_status(self, source):
         for i in range(10):
             source._record_pose_timestamp(1.0 + i * 0.033)
         result = source.check_health()
-        assert "pose_freq" in result
-        assert "gripper_freq" in result
-        assert "pose_stale" in result
-        assert result["pose_freq"] is not None
+        assert isinstance(result, HealthStatus)
+        assert result.pose_freq is not None
+        assert result.gripper_freq is None  # 无 gripper 数据
 
 
 class TestNoExpectedFreq:

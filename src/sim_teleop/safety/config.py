@@ -19,16 +19,16 @@ class SafetyConfig:
             None 表示从 MJCF joint range 自动读取
         collision_enabled: 是否启用穿透检测
         penetration_warning_threshold: 穿透深度警告阈值（米）
-        safety_check_interval: sim 线程安全检测间隔（步数）
-        debug_log_interval: sim 线程 DEBUG 关节角度日志间隔（步数）
-        ik_log_interval: IK 求解时间记录间隔（send_action 调用次数）
+        safety_check_interval: sim 线程安全检测间隔（步数，最小为 1）
+        debug_log_interval: sim 线程 DEBUG 关节角度日志间隔（步数，最小为 1）
+        ik_log_interval: IK 求解时间记录间隔（send_action 调用次数，最小为 1）
     """
 
     joint_limits_enabled: bool = True
     joint_custom_limits: dict[str, tuple[float, float] | None] = field(default_factory=dict)
     collision_enabled: bool = True
     penetration_warning_threshold: float = 0.001
-    safety_check_interval: int = 50
+    safety_check_interval: int = 1
     debug_log_interval: int = 100
     ik_log_interval: int = 30
 
@@ -63,7 +63,7 @@ class SafetyConfig:
             penetration_warning_threshold=float(
                 col.get("penetration_warning_threshold", 0.001)
             ),
-            safety_check_interval=int(d.get("safety_check_interval", 50)),
-            debug_log_interval=int(d.get("debug_log_interval", 100)),
-            ik_log_interval=int(d.get("ik_log_interval", 30)),
+            safety_check_interval=max(1, int(d.get("safety_check_interval", 1))),
+            debug_log_interval=max(1, int(d.get("debug_log_interval", 100))),
+            ik_log_interval=max(1, int(d.get("ik_log_interval", 30))),
         )

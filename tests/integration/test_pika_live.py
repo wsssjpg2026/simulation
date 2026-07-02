@@ -1,5 +1,9 @@
 """Pika Sense 实时数据集成测试（requires_ros 标记）。
 
+归属说明：本文件属 ROS 真机集成测试范畴（未来 ROS bring-up issue），
+非 Issue 008（安全监控 + 结构化日志）。在 Issue 008 review 中标记为范围蔓延，
+保留以备真机连通性验证。
+
 当 Pika Sense 的位姿或夹爪 topic 不存在时，测试自动跳过并提示启动方式。
 只有 topic 全部可用时才执行真实数据验证。
 
@@ -34,7 +38,11 @@ def _check_topics_or_skip(required: list[str]) -> None:
         )
 
 
-pytestmark = pytest.mark.requires_ros
+pytestmark = [
+    pytest.mark.requires_ros,
+    pytest.mark.requires_hardware,
+    pytest.mark.integration,
+]
 
 
 # ── 位姿数据测试 ──────────────────────────────────────────────

@@ -23,7 +23,7 @@ from collections import deque
 
 import numpy as np
 
-from sim_teleop.pose.base import PoseSource
+from sim_teleop.pose.base import HealthStatus, PoseSource
 
 logger = logging.getLogger(__name__)
 
@@ -227,15 +227,17 @@ class ROSPoseSource(PoseSource):
 
     # ── 频率监控（Issue 008）─────────────────────────────────────
 
+    def _record_timestamp(self, buffer: deque[float], ts: float | None = None) -> None:
+        """记录消息到达时间戳到指定缓冲区（回调中在锁内调用）。"""
+        buffer.append(ts if ts is not None else time.monotonic())
+
     def _record_pose_timestamp(self, ts: float | None = None) -> None:
-        """记录 pose 消息到达时间戳（回调中在锁内调用）。"""
-        t = ts if ts is not None else time.monotonic()
-        self._pose_timestamps.append(t)
+        """记录 pose 消息到达时间戳。"""
+        self._record_timestamp(self._pose_timestamps, ts)
 
     def _record_gripper_timestamp(self, ts: float | None = None) -> None:
-        """记录 gripper 消息到达时间戳（回调中在锁内调用）。"""
-        t = ts if ts is not None else time.monotonic()
-        self._gripper_timestamps.append(t)
+        """记录 gripper 消息到达时间戳。"""
+        self._record_timestamp(self._gripper_timestamps, ts)
 
     def _compute_freq(self, timestamps: deque[float]) -> float | None:
         """从时间戳列表计算实际频率。"""
@@ -257,79 +259,71 @@ class ROSPoseSource(PoseSource):
         with self._lock:
             return self._compute_freq(self._gripper_timestamps)
 
-    def check_health(self) -> dict[str, float | bool | None]:
+    def _staleness(self, buffer: deque[float], now: float) -> tuple[bool, float]:
+        """计算缓冲区数据的过期状态。
+
+        Returns:
+            (是否过期, 距上次更新的秒数)。无数据时 (False, 0.0)。
+        """
+        if len(buffer) == 0:
+            return False, 0.0
+        elapsed = now - buffer[-1]
+        return elapsed > self._staleness_timeout_s, elapsed
+
+    def _warn_freq_if_abnormal(
+        self, kind: str, freq: float | None, expected: float | None
+    ) -> None:
+        """频率偏离期望超过容差时记 WARNING。
+
+        Args:
+            kind: "pose" 或 "gripper"（用于日志文案）
+            freq: 实际频率，None 时跳过
+            expected: 期望频率，None 时跳过
+        """
+        if freq is None or expected is None:
+            return
+        ratio = freq / expected
+        if ratio < (1.0 - self._freq_tolerance) or ratio > (1.0 + self._freq_tolerance):
+            logger.warning(
+                "ROSPoseSource[%s] %s freq abnormal: %.1fHz (expected %.1fHz)",
+                self._side, kind, freq, expected,
+            )
+
+    def check_health(self) -> HealthStatus:
         """检查 pose/gripper 数据健康状态，异常时记录 WARNING。
 
         Returns:
-            dict 包含 pose_freq、gripper_freq、pose_stale、gripper_stale
+            HealthStatus 包含 pose_freq、gripper_freq、pose_stale、gripper_stale
         """
         now = time.monotonic()
-        result: dict[str, float | bool | None] = {
-            "pose_freq": None,
-            "gripper_freq": None,
-            "pose_stale": False,
-            "gripper_stale": False,
-        }
+        status = HealthStatus()
 
         with self._lock:
-            pose_freq = self._compute_freq(self._pose_timestamps)
-            gripper_freq = self._compute_freq(self._gripper_timestamps)
-            result["pose_freq"] = pose_freq
-            result["gripper_freq"] = gripper_freq
-
-            pose_stale = (
-                len(self._pose_timestamps) > 0
-                and (now - self._pose_timestamps[-1]) > self._staleness_timeout_s
+            status.pose_freq = self._compute_freq(self._pose_timestamps)
+            status.gripper_freq = self._compute_freq(self._gripper_timestamps)
+            status.pose_stale, pose_elapsed = self._staleness(
+                self._pose_timestamps, now
             )
-            gripper_stale = (
-                len(self._gripper_timestamps) > 0
-                and (now - self._gripper_timestamps[-1]) > self._staleness_timeout_s
-            )
-            result["pose_stale"] = pose_stale
-            result["gripper_stale"] = gripper_stale
-            pose_stale_elapsed = (
-                now - self._pose_timestamps[-1]
-                if len(self._pose_timestamps) > 0 else 0.0
-            )
-            gripper_stale_elapsed = (
-                now - self._gripper_timestamps[-1]
-                if len(self._gripper_timestamps) > 0 else 0.0
+            status.gripper_stale, gripper_elapsed = self._staleness(
+                self._gripper_timestamps, now
             )
 
-        if pose_freq is not None and self._expected_pose_freq is not None:
-            ratio = pose_freq / self._expected_pose_freq
-            if ratio < (1.0 - self._freq_tolerance) or ratio > (1.0 + self._freq_tolerance):
+        self._warn_freq_if_abnormal("pose", status.pose_freq, self._expected_pose_freq)
+        self._warn_freq_if_abnormal(
+            "gripper", status.gripper_freq, self._expected_gripper_freq
+        )
+
+        for kind, stale, elapsed in (
+            ("pose", status.pose_stale, pose_elapsed),
+            ("gripper", status.gripper_stale, gripper_elapsed),
+        ):
+            if stale:
                 logger.warning(
-                    "ROSPoseSource[%s] pose freq abnormal: %.1fHz (expected %.1fHz)",
-                    self._side,
-                    pose_freq,
-                    self._expected_pose_freq,
+                    "ROSPoseSource[%s] %s data stale: %.2fs no update",
+                    self._side, kind, elapsed,
                 )
 
-        if gripper_freq is not None and self._expected_gripper_freq is not None:
-            ratio = gripper_freq / self._expected_gripper_freq
-            if ratio < (1.0 - self._freq_tolerance) or ratio > (1.0 + self._freq_tolerance):
-                logger.warning(
-                    "ROSPoseSource[%s] gripper freq abnormal: %.1fHz (expected %.1fHz)",
-                    self._side,
-                    gripper_freq,
-                    self._expected_gripper_freq,
-                )
-
-        if pose_stale:
-            logger.warning(
-                "ROSPoseSource[%s] pose data stale: %.2fs no update",
-                self._side,
-                pose_stale_elapsed,
-            )
-        if gripper_stale:
-            logger.warning(
-                "ROSPoseSource[%s] gripper data stale: %.2fs no update",
-                self._side,
-                gripper_stale_elapsed,
-            )
-
-        return result
+        return status
 
     # ── ROS 回调（rospy 在独立线程中调用）────────────────────────
 

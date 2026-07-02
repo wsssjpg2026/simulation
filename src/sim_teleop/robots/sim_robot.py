@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,37 @@ if TYPE_CHECKING:
     from sim_teleop.cameras.injector import CameraConfig
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _ArmChannel:
+    """单臂控制状态（多臂场景中每臂一个实例）。
+
+    Attributes:
+        side: 臂标识（"left"/"right"/"primary"）
+        joint_names: 该臂的关节名列表
+        qpos_adr: 该臂关节的 qpos 地址列表
+        site_id: TCP site 的 MuJoCo id
+        site_name: TCP site 名称
+        ik_solver: IK 求解器
+        r_adjust: 坐标系对齐旋转矩阵 (4×4)
+        scale: 运动缩放因子
+        home_qpos: 归位关节角度
+        T_zero: 增量控制基准位姿 (4×4)，None 时首次 send_action 自动锁定
+        ik_call_count: IK 调用计数（用于采样日志）
+    """
+
+    side: str
+    joint_names: list[str]
+    qpos_adr: list[int]
+    site_id: int
+    site_name: str
+    ik_solver: IKSolver
+    r_adjust: np.ndarray
+    scale: float = 1.0
+    home_qpos: np.ndarray | None = None
+    T_zero: np.ndarray | None = None
+    ik_call_count: int = 0
 
 
 class SimRobot:
@@ -90,23 +122,24 @@ class SimRobot:
         self._safety_config = self._resolve_safety_config(safety_config)
 
         self._model: mujoco.MjModel | None = None
-        self._site_id: int | None = None
         self._qpos_adr: list[int] | None = None
-        self._r_adjust: np.ndarray | None = None
         self._ik_solver: IKSolver | None = None
         self._sim_thread: SimThread | None = None
         self._renderer: CameraRenderer | None = None
         self._camera_shapes: dict[str, tuple[int, int, int]] = {}
         self._connected = False
-        self._T_zero: np.ndarray | None = None
         self._initial_full_qpos: np.ndarray | None = None
         self._home_qpos: np.ndarray | None = None
         self._reset_duration_s: float = 3.0
 
+        # 多臂控制状态
+        self._arms: dict[str, _ArmChannel] = {}
+        # 场景元数据（_build_from_scene_config 填充）
+        self._scene_meta: dict | None = None
+
         # 安全监控
         self._joint_limit_monitor: JointLimitMonitor | None = None
         self._collision_monitor: CollisionMonitor | None = None
-        self._ik_call_count = 0
 
     # ── LeRobot Robot 接口 ────────────────────────────────────────
 
@@ -135,26 +168,7 @@ class SimRobot:
         else:
             self._model = mujoco.MjModel.from_xml_path(self._mjcf_path)
 
-        self._site_id = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_SITE, self._site_name)
-        self._r_adjust = pose_to_matrix(np.zeros(3), self._r_adjust_rpy)
-
-        if self._joint_names is None:
-            self._joint_names = [self._model.joint(i).name for i in range(self._model.njnt)]
-
-        joint_ids = [
-            mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_JOINT, name)
-            for name in self._joint_names
-        ]
-        self._qpos_adr = [self._model.jnt_qposadr[jid] for jid in joint_ids]
-
-        if self._ik_solver_arg is not None:
-            self._ik_solver = self._ik_solver_arg
-        else:
-            self._ik_solver = DLSIKSolver(
-                self._model,
-                site_name=self._site_name,
-                joint_names=self._joint_names,
-            )
+        self._setup_arm_channels(self._model)
 
         if self._camera_configs:
             self._renderer = CameraRenderer(
@@ -177,7 +191,106 @@ class SimRobot:
         self._initial_full_qpos = self._model.qpos0.copy()
         self._sim_thread.start()
         self._connected = True
-        logger.info("SimRobot connected. Model: %s", self._mjcf_path)
+        logger.info(
+            "SimRobot connected (%d arm(s): %s).",
+            len(self._arms),
+            list(self._arms.keys()),
+        )
+
+    def _setup_arm_channels(self, model: mujoco.MjModel) -> None:
+        """根据模型和场景元数据创建所有臂的控制通道。
+
+        单臂模式（直连 MJCF 或单臂场景）创建一个 "primary" 通道；
+        双臂场景创建 "left"/"right" 两个通道。
+
+        同时填充扁平的 ``_joint_names`` / ``_qpos_adr``（所有臂合并）。
+        """
+        self._arms = {}
+        all_joints: list[str] = []
+        all_adr: list[int] = []
+
+        if self._scene_meta is not None:
+            sides = list(self._scene_meta["tcp_sites"].keys())
+            for idx, side in enumerate(sides):
+                tcp_name = self._scene_meta["tcp_sites"][side]
+                joints = self._scene_meta["joint_names"][side]
+                arm_cfg = self._scene_meta.get("arms_cfg", {}).get(side, {})
+                channel = self._make_channel(
+                    model, side, tcp_name, joints, arm_cfg, is_primary=(idx == 0)
+                )
+                self._arms[side] = channel
+                all_joints.extend(joints)
+                all_adr.extend(channel.qpos_adr)
+        else:
+            joints = self._joint_names or [
+                model.joint(i).name for i in range(model.njnt)
+                if model.jnt_type[i] != mujoco.mjtJoint.mjJNT_FREE
+            ]
+            channel = self._make_channel(
+                model, "primary", self._site_name, joints, {}, is_primary=True
+            )
+            self._arms["primary"] = channel
+            all_joints = joints
+            all_adr = channel.qpos_adr
+
+        self._joint_names = all_joints
+        self._qpos_adr = all_adr
+        # 保持 _home_qpos 为第一臂的归位（reset 内部按臂处理）
+        first_ch = next(iter(self._arms.values()))
+        self._home_qpos = first_ch.home_qpos
+
+    def _make_channel(
+        self,
+        model: mujoco.MjModel,
+        side: str,
+        tcp_name: str,
+        joints: list[str],
+        arm_cfg: dict,
+        is_primary: bool = False,
+    ) -> _ArmChannel:
+        """创建单个臂的控制通道。
+
+        Args:
+            is_primary: 是否为主臂（首臂）。仅主臂可复用构造器传入的自定义 ik_solver。
+        """
+        site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, tcp_name)
+        if site_id < 0:
+            raise ValueError(f"TCP site '{tcp_name}' not found in model")
+
+        joint_ids = [
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+            for name in joints
+        ]
+        qpos_adr = [model.jnt_qposadr[jid] for jid in joint_ids]
+
+        if self._ik_solver_arg is not None and is_primary:
+            ik_solver = self._ik_solver_arg
+        else:
+            ik_solver = DLSIKSolver(
+                model, site_name=tcp_name, joint_names=joints
+            )
+
+        scale = float(arm_cfg.get("motion_scale", self._scale))
+        r_adjust_rpy = arm_cfg.get("r_adjust")
+        if r_adjust_rpy is not None:
+            r_adjust = pose_to_matrix(np.zeros(3), np.array(r_adjust_rpy))
+        else:
+            r_adjust = pose_to_matrix(np.zeros(3), self._r_adjust_rpy)
+
+        home = arm_cfg.get("home_qpos")
+        home_qpos = np.array(home, dtype=float) if home is not None else None
+
+        return _ArmChannel(
+            side=side,
+            joint_names=list(joints),
+            qpos_adr=qpos_adr,
+            site_id=site_id,
+            site_name=tcp_name,
+            ik_solver=ik_solver,
+            r_adjust=r_adjust,
+            scale=scale,
+            home_qpos=home_qpos,
+        )
 
     def calibrate(self) -> None:
         pass
@@ -198,41 +311,61 @@ class SimRobot:
     def _build_from_scene_config(self) -> mujoco.MjModel:
         """通过 SceneBuilder 从场景配置构建 MuJoCo 模型。
 
-        自动提取第一臂的 TCP site 名和关节名（单臂 SimRobot 用）。
+        填充 ``_scene_meta`` 供 ``_setup_arm_channels`` 创建每臂控制通道。
+        同时保留第一臂的属性（向后兼容）。
         """
         if isinstance(self._scene_config, (str, Path)):
-            builder = SceneBuilder.from_yaml(self._scene_config)
+            import yaml
+
+            with open(self._scene_config) as f:
+                config = yaml.safe_load(f)
         else:
-            builder = SceneBuilder(self._scene_config)
+            config = self._scene_config
 
+        builder = SceneBuilder(config)
         model, meta = builder.build()
-
-        first_side = next(iter(meta.tcp_sites.keys()))
-        self._site_name = meta.tcp_sites[first_side]
-        if self._joint_names is None:
-            self._joint_names = meta.joint_names.get(first_side)
 
         if self._camera_configs is None:
             self._camera_configs = meta.camera_configs
 
+        robot_cfg = config.get("robot", {})
+        arms_yaml = robot_cfg.get("arms", {})
         reset_cfg = meta.reset_config
         home_qpos_dict = reset_cfg.get("home_qpos", {})
+
+        # 合并每臂配置：YAML arms 段 + reset.home_qpos → _make_channel 可用
+        arms_cfg: dict[str, dict] = {}
+        for side in meta.tcp_sites:
+            arm = dict(arms_yaml.get(side, {}))
+            if side in home_qpos_dict:
+                arm["home_qpos"] = home_qpos_dict[side]
+            arms_cfg[side] = arm
+
+        self._scene_meta = {
+            "tcp_sites": meta.tcp_sites,
+            "joint_names": meta.joint_names,
+            "arms_cfg": arms_cfg,
+        }
+        self._reset_duration_s = float(reset_cfg.get("duration_s", 3.0))
+
+        # 向后兼容：保留第一臂属性
+        first_side = next(iter(meta.tcp_sites.keys()))
+        self._site_name = meta.tcp_sites[first_side]
+        first_joints = meta.joint_names.get(first_side, [])
         if first_side in home_qpos_dict:
             self._home_qpos = np.array(home_qpos_dict[first_side], dtype=float)
-        elif len(self._joint_names) > 0:
-            self._home_qpos = np.zeros(len(self._joint_names))
+        elif first_joints:
+            self._home_qpos = np.zeros(len(first_joints))
             logger.warning(
                 "reset.home_qpos not configured for '%s'; "
                 "falling back to zeros — may not be a safe home pose",
                 first_side,
             )
-        self._reset_duration_s = float(reset_cfg.get("duration_s", 3.0))
 
         logger.info(
-            "SimRobot scene built via SceneBuilder: side='%s', tcp='%s', joints=%s",
-            first_side,
-            self._site_name,
-            self._joint_names,
+            "SimRobot scene built via SceneBuilder: arms=%s, tcp=%s",
+            list(meta.tcp_sites.keys()),
+            meta.tcp_sites,
         )
         return model
 
@@ -299,82 +432,98 @@ class SimRobot:
     def send_action(self, action: dict) -> dict[str, float]:
         """接收 ΔT，内部完成 Result + IK → 关节角度，返回关节角度。
 
-        action 格式（来自 PikaSenseTeleoperator）：
+        单臂 action 格式（向后兼容）：
             {"delta_pos": (3,), "delta_quat": (4,), "gripper": float}
 
+        多臂 action 格式：
+            {"left": {"delta_pos":..., "delta_quat":..., "gripper":...},
+             "right": {...}}
+
         返回值（写入数据集）：
-            {"joint1.pos": float, "joint2.pos": float, ...}
+            {"joint1.pos": float, "joint2.pos": float, ...}（所有臂的关节）
         """
         if not self._connected or self._sim_thread is None:
             raise RuntimeError("SimRobot not connected")
 
-        delta_pos = action["delta_pos"]
-        delta_quat = action["delta_quat"]
-
-        delta_T = quat_to_matrix(delta_pos, delta_quat)
-
-        if self._T_zero is None:
-            self.reset_reference()
-
-        result_T = compute_result(self._T_zero, delta_T, self._r_adjust, self._scale)
-        target_pos = result_T[:3, 3].copy()
-        target_quat = np.zeros(4)
-        mujoco.mju_mat2Quat(target_quat, result_T[:3, :3].flatten())
-
         snap = self._sim_thread.get_snapshot()
-        current_qpos = np.array([snap.qpos[adr] for adr in self._qpos_adr])
+        full_target = self._model.qpos0.copy()
+        result: dict[str, float] = {}
 
-        t0 = time.perf_counter()
-        joint_angles = self._ik_solver.solve(target_pos, target_quat, current_qpos)
-        ik_dt_ms = (time.perf_counter() - t0) * 1000.0
+        for side, channel in self._arms.items():
+            arm_action = action[side] if side in action else action
+            delta_pos = arm_action["delta_pos"]
+            delta_quat = arm_action["delta_quat"]
+            delta_T = quat_to_matrix(delta_pos, delta_quat)
 
-        # IK 求解时间（可配置采样频率）
-        self._ik_call_count += 1
-        if self._ik_call_count % self._safety_config.ik_log_interval == 0:
-            logger.debug(
-                "IK solve: %.2fms | target_pos=%s | target_quat=%s | joints=%s",
-                ik_dt_ms,
-                target_pos,
-                target_quat,
-                joint_angles,
+            if channel.T_zero is None:
+                self.reset_reference()
+
+            result_T = compute_result(
+                channel.T_zero, delta_T, channel.r_adjust, channel.scale
             )
+            target_pos = result_T[:3, 3].copy()
+            target_quat = np.zeros(4)
+            mujoco.mju_mat2Quat(target_quat, result_T[:3, :3].flatten())
 
-        # 关节超限检测（即时预检，sim 线程也定期检测）
-        if self._joint_limit_monitor is not None:
-            violations = self._joint_limit_monitor.check(joint_angles)
-            for v in violations:
-                logger.warning(
-                    "Joint limit (IK output): %s value=%.4f %s limit=%.4f",
-                    v.joint_name, v.value, v.kind, v.limit,
+            current_qpos = np.array([snap.qpos[adr] for adr in channel.qpos_adr])
+
+            t0 = time.perf_counter()
+            joint_angles = channel.ik_solver.solve(target_pos, target_quat, current_qpos)
+            ik_dt_ms = (time.perf_counter() - t0) * 1000.0
+
+            channel.ik_call_count += 1
+            if channel.ik_call_count % self._safety_config.ik_log_interval == 0:
+                logger.debug(
+                    "IK solve [%s]: %.2fms | target_pos=%s | target_quat=%s | joints=%s",
+                    side, ik_dt_ms, target_pos, target_quat, joint_angles,
                 )
 
-        self._sim_thread.set_target_qpos(self._full_qpos_from_joints(joint_angles))
+            for adr, angle in zip(channel.qpos_adr, joint_angles):
+                full_target[adr] = float(angle)
 
-        return {f"{name}.pos": float(angle) for name, angle in zip(self._joint_names, joint_angles)}
+            result.update(
+                {f"{name}.pos": float(a) for name, a in zip(channel.joint_names, joint_angles)}
+            )
+
+        # 关节超限检测（所有臂的关节角度一起检查）
+        if self._joint_limit_monitor is not None:
+            all_angles = np.array([result[f"{name}.pos"] for name in self._joint_names])
+            for v in self._joint_limit_monitor.check(all_angles):
+                logger.warning(v.format_warning("IK"))
+
+        self._sim_thread.set_target_qpos(full_target)
+        return result
 
     # ── 增量控制辅助 ──────────────────────────────────────────────
 
+    @property
+    def _T_zero(self) -> np.ndarray | None:
+        """向后兼容：返回第一臂的 T_zero。"""
+        first = next(iter(self._arms.values()), None)
+        return first.T_zero if first is not None else None
+
     def reset_reference(self) -> None:
-        """锁定当前 TCP 位姿为 T_zero（episode 开始时调用，ADR-0002）。"""
+        """锁定所有臂的当前 TCP 位姿为 T_zero（episode 开始时调用，ADR-0002）。"""
         data = mujoco.MjData(self._model)
         if self._sim_thread is not None:
             snap = self._sim_thread.get_snapshot()
             data.qpos[:] = snap.qpos
 
         mujoco.mj_forward(self._model, data)
-        self._T_zero = np.eye(4)
-        self._T_zero[:3, 3] = data.site_xpos[self._site_id]
-        self._T_zero[:3, :3] = data.site_xmat[self._site_id].reshape(3, 3)
-        logger.debug("T_zero locked at TCP pos=%s", self._T_zero[:3, 3])
+
+        for channel in self._arms.values():
+            T_zero = np.eye(4)
+            T_zero[:3, 3] = data.site_xpos[channel.site_id]
+            T_zero[:3, :3] = data.site_xmat[channel.site_id].reshape(3, 3)
+            channel.T_zero = T_zero
+            logger.debug("T_zero [%s] locked at pos=%s", channel.side, T_zero[:3, 3])
 
     def reset(self, duration_s: float | None = None) -> None:
-        """Episode 间重置：机械臂平滑归位 + 物体回到初始位置 + 重锁 T_zero。
+        """Episode 间重置：所有臂平滑归位 + 物体回到初始位置 + 重锁 T_zero。
 
         两阶段重置：
-        1. 平滑归位——按控制频率逐步插值目标 qpos 从当前值到 home_qpos，
-           PD 控制器跟踪变化（duration_s 内完成）。
-        2. 硬重置——物体自由度写回初始 qpos、所有速度归零，
-           确保下一 episode 从干净状态开始。
+        1. 平滑归位——按仿真频率逐步插值每臂目标 qpos 从当前值到各自 home_qpos。
+        2. 硬重置——物体自由度写回初始 qpos、所有速度归零。
 
         Args:
             duration_s: 归位时长（秒）；None 时使用配置中的 reset.duration_s
@@ -383,26 +532,34 @@ class SimRobot:
             raise RuntimeError("SimRobot not connected")
 
         dur = duration_s if duration_s is not None else self._reset_duration_s
-        home = (
-            self._home_qpos
-            if self._home_qpos is not None
-            else np.zeros(len(self._qpos_adr))
-        )
 
         snap = self._sim_thread.get_snapshot()
-        current_arm = np.array([snap.qpos[adr] for adr in self._qpos_adr])
+        arm_data: list[tuple[_ArmChannel, np.ndarray, np.ndarray]] = []
+        for channel in self._arms.values():
+            current = np.array([snap.qpos[adr] for adr in channel.qpos_adr])
+            home = (
+                channel.home_qpos
+                if channel.home_qpos is not None
+                else np.zeros(len(channel.qpos_adr))
+            )
+            arm_data.append((channel, current, home))
 
         n_steps = max(int(dur * self._sim_freq), 1)
         dt = 1.0 / self._sim_freq
         for i in range(n_steps):
             alpha = (i + 1) / n_steps
-            interp = current_arm + (home - current_arm) * alpha
-            self._sim_thread.set_target_qpos(self._full_qpos_from_joints(interp))
+            full_target = self._model.qpos0.copy()
+            for _, current, home in arm_data:
+                interp = current + (home - current) * alpha
+                for adr, val in zip(self._qpos_adr, interp):
+                    full_target[adr] = val
+            self._sim_thread.set_target_qpos(full_target)
             time.sleep(dt)
 
         reset_qpos = self._initial_full_qpos.copy()
-        for adr, val in zip(self._qpos_adr, home):
-            reset_qpos[adr] = val
+        for channel, _, home in arm_data:
+            for adr, val in zip(channel.qpos_adr, home):
+                reset_qpos[adr] = val
         self._sim_thread.reset_state(reset_qpos, np.zeros(self._model.nv))
 
         self.reset_reference()

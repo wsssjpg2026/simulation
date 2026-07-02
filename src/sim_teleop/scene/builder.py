@@ -170,6 +170,9 @@ class SceneBuilder:
         # 覆盖 option 中的 gravity（源 MJCF 可能为 0）
         self._set_option(root)
 
+        # 确保离屏帧缓冲足够大（相机分辨率可能超过 MuJoCo 默认 640×480）
+        self._ensure_visual(root)
+
         ground = ET.SubElement(worldbody, "geom")
         ground.set("name", "ground")
         ground.set("type", "plane")
@@ -197,9 +200,37 @@ class SceneBuilder:
             for child in ET.fromstring(f"<wrapper>{asset_xml}</wrapper>"):
                 asset_el.append(child)
 
+        self._resolve_mesh_paths(root)
+
         result = ET.tostring(root, encoding="unicode")
         logger.debug("Environment injected into scene XML")
         return result
+
+    def _resolve_mesh_paths(self, root: ET.Element) -> None:
+        """将 mesh file 路径解析为绝对路径。
+
+        ``MjModel.from_xml_string`` 无基目录，相对 mesh 路径无法解析。
+        以源 MJCF 所在目录为基准，结合 compiler.meshdir，将 mesh file 解析为绝对路径。
+        已是绝对路径的 mesh file 保持不变。
+        """
+        mjcf_path = self._robot_cfg.get("mjcf_path")
+        if not mjcf_path:
+            return
+
+        base_dir = Path(mjcf_path).resolve().parent
+        compiler = root.find("compiler")
+        meshdir = compiler.get("meshdir", ".") if compiler is not None else "."
+
+        asset = root.find("asset")
+        if asset is None:
+            return
+
+        mesh_root = base_dir / meshdir
+        for mesh in asset.iter("mesh"):
+            f = mesh.get("file")
+            if f and not Path(f).is_absolute():
+                resolved = (mesh_root / f).resolve()
+                mesh.set("file", str(resolved))
 
     def _set_option(self, root: ET.Element) -> None:
         """设置 option 中的 gravity 和 timestep。"""
@@ -214,6 +245,31 @@ class SceneBuilder:
         sim_freq = self._robot_cfg.get("sim_freq", 500)
         timestep = 1.0 / float(sim_freq)
         opt.set("timestep", str(timestep))
+
+    def _ensure_visual(self, root: ET.Element) -> None:
+        """确保 <visual><global> 的 offscreen 帧缓冲足够容纳所有相机分辨率。
+
+        MuJoCo 默认 offwidth/offheight 为 640×480；相机分辨率可能超过此值。
+        取所有相机最大宽高并向上取整到 16 的倍数。
+        """
+        max_w = max((c.width for c in self._camera_configs), default=0)
+        max_h = max((c.height for c in self._camera_configs), default=0)
+        if max_w <= 640 and max_h <= 480:
+            return
+
+        off_w = ((max_w + 15) // 16) * 16
+        off_h = ((max_h + 15) // 16) * 16
+
+        visual = root.find("visual")
+        if visual is None:
+            visual = ET.Element("visual")
+            root.insert(0, visual)
+
+        glob = visual.find("global")
+        if glob is None:
+            glob = ET.SubElement(visual, "global")
+        glob.set("offwidth", str(off_w))
+        glob.set("offheight", str(off_h))
 
     @staticmethod
     def _append_xml_bodies(worldbody: ET.Element, xml_fragment: str) -> None:

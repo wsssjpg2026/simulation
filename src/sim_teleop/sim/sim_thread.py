@@ -67,7 +67,7 @@ class SimThread:
         renderer: 可选的 CameraRenderer，提供同步渲染
         collision_monitor: 可选的穿透检测器，sim 线程定期调用
         joint_limit_monitor: 可选的关节超限检测器，sim 线程定期调用
-        safety_check_interval: 安全检测间隔（步数，默认 50）
+        safety_check_interval: 安全检测间隔（步数，默认 1 = 每步检查）
         debug_log_interval: DEBUG 关节角度日志间隔（步数，默认 100）
         debug_qpos_adr: DEBUG 日志用的 qpos 地址索引（独立于 safety monitor）
     """
@@ -79,7 +79,7 @@ class SimThread:
         renderer: CameraRenderer | None = None,
         collision_monitor: CollisionMonitor | None = None,
         joint_limit_monitor: JointLimitMonitor | None = None,
-        safety_check_interval: int = 50,
+        safety_check_interval: int = 1,
         debug_log_interval: int = 100,
         debug_qpos_adr: np.ndarray | None = None,
     ):
@@ -200,64 +200,22 @@ class SimThread:
             )
 
     def _run(self) -> None:
-        """后台线程主循环。"""
+        """后台线程主循环。
+
+        每步：锁内推进物理 + 冻结快照 + 安全检测 + DEBUG 日志，
+        锁外记录 WARNING（避免 I/O 阻塞物理线程），再按频率睡眠。
+        """
         step_dt = self._dt
         next_wakeup = time.perf_counter()
 
         while not self._shutdown_event.is_set():
-            penetration_violations = []
-            joint_violations = []
             with self._lock:
-                if len(self._ctrl_qpos_adr) > 0:
-                    self._data.ctrl[:] = self._target_qpos[self._ctrl_qpos_adr]
-                mujoco.mj_step(self._model, self._data)
-
-                if self._renderer is not None:
-                    if self._renderer.should_render(self._step_count):
-                        self._last_images = self._renderer.render_all(self._data)
-                        self._frozen_qpos = self._data.qpos.copy()
-                        self._frozen_qvel = self._data.qvel.copy()
-                        self._frozen_step = self._step_count
-                else:
-                    self._frozen_qpos = self._data.qpos.copy()
-                    self._frozen_qvel = self._data.qvel.copy()
-                    self._frozen_step = self._step_count
-
-                # 安全检测（可配置频率）
-                if self._step_count % self._safety_check_interval == 0:
-                    if self._collision_monitor is not None:
-                        penetration_violations = self._collision_monitor.check(
-                            self._data
-                        )
-                    if self._joint_limit_monitor is not None:
-                        ctrl_qpos = self._data.qpos[self._joint_limit_monitor.qpos_adr]
-                        joint_violations = self._joint_limit_monitor.check(ctrl_qpos)
-
-                # DEBUG 关节角度（独立采样频率，不依赖 safety monitor 开关）
-                debug_adr = self._debug_qpos_adr
-                if debug_adr is None and self._joint_limit_monitor is not None:
-                    debug_adr = self._joint_limit_monitor.qpos_adr
-                if debug_adr is not None and self._step_count % self._debug_log_interval == 0:
-                    debug_qpos = self._data.qpos[debug_adr]
-                    logger.debug(
-                        "Sim qpos (step %d): %s",
-                        self._step_count,
-                        np.array2string(debug_qpos, precision=4),
-                    )
-
+                self._step_and_freeze()
+                penetration_violations, joint_violations = self._run_safety_checks()
+                self._log_debug_qpos()
                 self._step_count += 1
 
-            # 锁外记录 WARNING，避免 I/O 阻塞物理线程
-            for v in penetration_violations:
-                logger.warning(
-                    "Penetration: %s <-> %s, depth=%.4fm",
-                    v.geom1_name, v.geom2_name, v.depth,
-                )
-            for v in joint_violations:
-                logger.warning(
-                    "Joint limit: %s value=%.4f %s limit=%.4f",
-                    v.joint_name, v.value, v.kind, v.limit,
-                )
+            self._warn_violations(penetration_violations, joint_violations)
 
             next_wakeup += step_dt
             sleep_time = next_wakeup - time.perf_counter()
@@ -265,3 +223,58 @@ class SimThread:
                 time.sleep(sleep_time)
             else:
                 next_wakeup = time.perf_counter()
+
+    def _step_and_freeze(self) -> None:
+        """锁内：写 ctrl → mj_step → 冻结 qpos/qvel/images 快照（含渲染降频）。"""
+        if len(self._ctrl_qpos_adr) > 0:
+            self._data.ctrl[:] = self._target_qpos[self._ctrl_qpos_adr]
+        mujoco.mj_step(self._model, self._data)
+
+        if self._renderer is not None:
+            if self._renderer.should_render(self._step_count):
+                self._last_images = self._renderer.render_all(self._data)
+                self._frozen_qpos = self._data.qpos.copy()
+                self._frozen_qvel = self._data.qvel.copy()
+                self._frozen_step = self._step_count
+        else:
+            self._frozen_qpos = self._data.qpos.copy()
+            self._frozen_qvel = self._data.qvel.copy()
+            self._frozen_step = self._step_count
+
+    def _run_safety_checks(self) -> tuple[list, list]:
+        """锁内：按 ``safety_check_interval`` 运行穿透/关节超限检测。
+
+        Returns:
+            (penetration_violations, joint_violations)；非检测步返回 ([], [])。
+        """
+        if self._step_count % self._safety_check_interval != 0:
+            return [], []
+        penetration_violations = []
+        joint_violations = []
+        if self._collision_monitor is not None:
+            penetration_violations = self._collision_monitor.check(self._data)
+        if self._joint_limit_monitor is not None:
+            joint_violations = self._joint_limit_monitor.check_full(self._data.qpos)
+        return penetration_violations, joint_violations
+
+    def _log_debug_qpos(self) -> None:
+        """锁内：按 ``debug_log_interval`` 记录 DEBUG 关节角度 + 目标位姿。"""
+        debug_adr = self._debug_qpos_adr
+        if debug_adr is not None and self._step_count % self._debug_log_interval == 0:
+            debug_qpos = self._data.qpos[debug_adr]
+            debug_target = self._target_qpos[debug_adr]
+            logger.debug(
+                "Sim qpos (step %d): %s | target: %s",
+                self._step_count,
+                np.array2string(debug_qpos, precision=4),
+                np.array2string(debug_target, precision=4),
+            )
+
+    def _warn_violations(
+        self, penetration_violations: list, joint_violations: list
+    ) -> None:
+        """锁外：记录安全违规 WARNING（避免 I/O 阻塞物理线程）。"""
+        for v in penetration_violations:
+            logger.warning(v.format_warning())
+        for v in joint_violations:
+            logger.warning(v.format_warning("sim"))

@@ -11,7 +11,8 @@ class TestDefaults:
         assert cfg.joint_limits_enabled is True
         assert cfg.collision_enabled is True
         assert cfg.penetration_warning_threshold == 0.001
-        assert cfg.safety_check_interval == 50
+        # spec 第 12 行：sim 线程每步检查 qpos 超限 → 默认间隔为 1
+        assert cfg.safety_check_interval == 1
         assert cfg.ik_log_interval == 30
         assert cfg.joint_custom_limits == {}
 
@@ -85,9 +86,49 @@ class TestIntervals:
 
     def test_default_intervals(self):
         cfg = SafetyConfig.from_dict({})
-        assert cfg.safety_check_interval == 50
+        # spec 第 12 行：默认每步检查超限（间隔=1）
+        assert cfg.safety_check_interval == 1
         assert cfg.debug_log_interval == 100
         assert cfg.ik_log_interval == 30
+
+    def test_safety_check_interval_default_is_one_per_spec(self):
+        """Issue 008 spec 第 12 行要求 sim 线程每步检查 qpos 超限。
+
+        默认值必须为 1，而非 50（否则跳过 49/50 步，违反正文）。
+        可通过配置放宽为更高频率，但默认应满足正文"每步"语义。
+        """
+        assert SafetyConfig().safety_check_interval == 1
+        assert SafetyConfig.from_dict({}).safety_check_interval == 1
+
+
+class TestIntervalClamping:
+    """间隔值必须 >= 1，否则取模使用点会 ZeroDivisionError。"""
+
+    def test_zero_ik_log_interval_clamped_to_one(self):
+        cfg = SafetyConfig.from_dict({"ik_log_interval": 0})
+        assert cfg.ik_log_interval == 1
+
+    def test_negative_ik_log_interval_clamped_to_one(self):
+        cfg = SafetyConfig.from_dict({"ik_log_interval": -5})
+        assert cfg.ik_log_interval == 1
+
+    def test_zero_safety_check_interval_clamped_to_one(self):
+        cfg = SafetyConfig.from_dict({"safety_check_interval": 0})
+        assert cfg.safety_check_interval == 1
+
+    def test_zero_debug_log_interval_clamped_to_one(self):
+        cfg = SafetyConfig.from_dict({"debug_log_interval": 0})
+        assert cfg.debug_log_interval == 1
+
+    def test_positive_intervals_unchanged(self):
+        cfg = SafetyConfig.from_dict({
+            "ik_log_interval": 7,
+            "safety_check_interval": 3,
+            "debug_log_interval": 9,
+        })
+        assert cfg.ik_log_interval == 7
+        assert cfg.safety_check_interval == 3
+        assert cfg.debug_log_interval == 9
 
 
 class TestFullYamlStructure:
