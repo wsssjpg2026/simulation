@@ -9,8 +9,8 @@
 避免命名空间冲突（observation 记录动作前的状态，action 记录 IK 目标角度）。
 
 可选传入 EventTrigger（Issue 007）时，episode 生命周期由事件驱动：
-- 等待 'start' 信号 -> 倒计时 -> 录制
-- 'end' 信号后继续录制 end_delay_s 秒 -> 停止
+- 等待 'start' 信号 → 倒计时 → 录制
+- 'end' 信号后继续录制 end_delay_s 秒 → 停止
 - 录制结束后 confirm 提示保留/丢弃
 """
 
@@ -80,10 +80,10 @@ def sim_record(
     """自定义录制循环。
 
     每帧：
-    1. teleop.step() -> 推进输入设备（Mock 中推进帧，ROS 中 no-op）
-    2. robot.get_observation() -> 关节状态（observation）
-    3. teleop.get_action() -> ΔT（笛卡尔增量）
-    4. robot.send_action(ΔT) -> 关节角度（action，写入 dataset）
+    1. teleop.step() → 推进输入设备（Mock 中推进帧，ROS 中 no-op）
+    2. robot.get_observation() → 关节状态（observation）
+    3. teleop.get_action() → ΔT（笛卡尔增量）
+    4. robot.send_action(ΔT) → 关节角度（action，写入 dataset）
     5. dataset.add_frame({"observation.state": ..., "action": ..., "task": ...})
 
     observation 记录的是动作前的当前状态，action 记录的是 IK 目标角度。
@@ -219,7 +219,7 @@ def _record_frame(
     act_keys: list[str],
     single_task: str,
 ) -> None:
-    """录制单帧：step -> obs -> action -> send -> add_frame。"""
+    """录制单帧：step → obs → action → send → add_frame。"""
     if hasattr(teleop, "step"):
         teleop.step()
 
@@ -253,7 +253,7 @@ def _record_episode_fixed(
     n_frames: int,
     single_task: str,
     episode_idx: int,
-    health_check_interval: int = 60,
+    health_check_interval: int,
 ) -> None:
     """固定帧数录制（无 EventTrigger 时的原有行为）。"""
     for frame_idx in range(n_frames):
@@ -277,6 +277,10 @@ def _record_episode_fixed(
                 episode_idx, frame_idx + 1, n_frames, actual_fps,
             )
 
+    logger.info(
+        "Episode %d ended (%d frames)", episode_idx + 1, n_frames,
+    )
+
 
 def _record_episode_events(
     robot: Any,
@@ -288,7 +292,7 @@ def _record_episode_events(
     single_task: str,
     episode_idx: int,
     trigger: EventTrigger,
-    health_check_interval: int = 60,
+    health_check_interval: int,
 ) -> str:
     """事件驱动录制。
 
@@ -298,10 +302,10 @@ def _record_episode_events(
         'rerecord' — 用户请求重录（丢弃当前 episode）
 
     录制循环中每帧 poll() 一次：
-    - 'stop' -> 立即返回 'stop'
-    - 'start' -> 立即返回 'rerecord'（录制中按左箭头 = 丢弃重录）
-    - 'end' -> trigger.start_end_buffer()，继续录制 end_delay_s 秒后返回 'end'
-    - None -> 继续录制
+    - 'stop' → 立即返回 'stop'
+    - 'start' → 立即返回 'rerecord'（录制中按左箭头 = 丢弃重录）
+    - 'end' → trigger.start_end_buffer()，继续录制 end_delay_s 秒后返回 'end'
+    - None → 继续录制
 
     end_delay_s=0 时收到 'end' 后不再录制额外帧。
     """

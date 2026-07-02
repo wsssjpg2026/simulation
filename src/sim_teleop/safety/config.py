@@ -20,6 +20,7 @@ class SafetyConfig:
         collision_enabled: 是否启用穿透检测
         penetration_warning_threshold: 穿透深度警告阈值（米）
         safety_check_interval: sim 线程安全检测间隔（步数）
+        debug_log_interval: sim 线程 DEBUG 关节角度日志间隔（步数）
         ik_log_interval: IK 求解时间记录间隔（send_action 调用次数）
     """
 

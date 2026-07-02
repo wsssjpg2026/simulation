@@ -28,13 +28,10 @@ PIKA_STARTUP_HINT = (
 )
 
 
-def get_available_topics(timeout_s: float = 1.0) -> set[str]:
+def get_available_topics() -> set[str]:
     """获取当前 ROS master 上所有已注册的 topic 名称。
 
     直接通过 rosgraph Master API 查询，无需初始化 rospy 节点。
-
-    Args:
-        timeout_s: 连接超时（秒）；当前未直接使用，rosgraph 内部控制
 
     Returns:
         topic 名称集合；ROS 不可用时返回空集合

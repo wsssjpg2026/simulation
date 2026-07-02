@@ -25,7 +25,7 @@ REQUIRED_GRIPPER_TOPICS = ["/gripper_l/data", "/gripper_r/data"]
 
 def _check_topics_or_skip(required: list[str]) -> None:
     """检测 topic 是否可用，不可用时 skip 并打印提示。"""
-    available = get_available_topics(timeout_s=2.0)
+    available = get_available_topics()
     missing = missing_topics(required, available)
     if missing:
         pytest.skip(

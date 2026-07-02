@@ -48,6 +48,12 @@ class ROSPoseSource(PoseSource):
         connect_timeout_s: connect 时等待首批消息的超时秒数（默认 2.0）
         gripper_max_distance: 夹爪完全张开时的物理距离（米，默认 0.098），
             用于将 ROS 原始 distance 归一化到 [0.0, 1.0]
+        expected_pose_freq: 位姿数据期望频率（Hz），None 时不检查
+        expected_gripper_freq: 夹爪数据期望频率（Hz），None 时不检查
+        freq_tolerance: 频率偏差容忍度（比例，如 0.3 = ±30%）
+        staleness_timeout_s: 数据过期阈值（秒），超过此时间无更新则 WARNING
+        require_gripper: connect 时是否等待夹爪 topic（False 时跳过夹爪）
+        freq_buffer_size: 频率计算用的最大时间戳样本数
     """
 
     def __init__(
