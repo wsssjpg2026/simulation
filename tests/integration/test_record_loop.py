@@ -534,3 +534,31 @@ class TestSimRecordWithEventTrigger:
             assert dataset.meta.total_frames > 3, (
                 "end_delay_s=0.5 应录制额外缓冲帧"
             )
+
+    def test_stop_skips_confirm_and_saves(self, pipeline):
+        """ESC(stop) 硬退出：跳过 confirm 提示，保存已录制帧。"""
+        robot, teleop = pipeline
+
+        events = ["start", None, "stop"]
+        trigger = MockEventTrigger(events, confirm=True)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = os.path.join(tmpdir, "dataset")
+            features = build_features_dict(
+                robot.observation_features, robot.action_features
+            )
+            dataset = LeRobotDataset.create(
+                repo_id="test/stop_exit",
+                fps=30, features=features, root=root, use_videos=False,
+            )
+
+            # input 若被调用 → AssertionError（不应触发 confirm）
+            with patch("builtins.input", side_effect=AssertionError(
+                "confirm should not be called on stop"
+            )):
+                sim_record(
+                    robot, teleop, dataset=dataset, fps=30,
+                    n_episodes=3, event_trigger=trigger,
+                )
+
+            assert dataset.meta.total_episodes == 1

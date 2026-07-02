@@ -135,10 +135,18 @@ def sim_record(
                     frame_dt, single_task, episode_idx, event_trigger,
                 )
             else:
+                stop_all = False
                 _record_episode_fixed(
                     robot, teleop, dataset, obs_keys, act_keys,
                     frame_dt, n_frames, single_task, episode_idx,
                 )
+
+            if event_trigger is not None and stop_all:
+                if dataset is not None:
+                    dataset.save_episode()
+                    logger.info("Episode %d saved (stop)", episode_idx + 1)
+                logger.info("Recording stopped by user")
+                return
 
             if dataset is not None:
                 if event_trigger is not None and not event_trigger.ask_confirm():
@@ -147,10 +155,6 @@ def sim_record(
                 else:
                     dataset.save_episode()
                     logger.info("Episode %d saved", episode_idx + 1)
-
-            if event_trigger is not None and stop_all:
-                logger.info("Recording stopped by user")
-                return
     finally:
         if event_trigger is not None:
             event_trigger.disconnect()

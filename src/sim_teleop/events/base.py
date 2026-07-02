@@ -73,15 +73,21 @@ class EventTrigger(ABC):
         """start_delay_s > 0 时在终端显示倒计时。
 
         如 start_delay_s=3 显示 "3...2...1...录制开始"。
+        小数部分（如 2.7 的 0.7s）在整数倒计时结束后静默等待。
         start_delay_s=0 时无操作。
         """
         if self.start_delay_s <= 0:
             return
 
-        remaining = int(self.start_delay_s)
-        for i in range(remaining, 0, -1):
+        whole = int(self.start_delay_s)
+        for i in range(whole, 0, -1):
             print(f"\r  {i}...", end="", flush=True)
             time.sleep(1.0)
+
+        frac = self.start_delay_s - whole
+        if frac > 0:
+            time.sleep(frac)
+
         print("\r  录制开始!      ")
         logger.info("Start countdown finished (%.1fs)", self.start_delay_s)
 

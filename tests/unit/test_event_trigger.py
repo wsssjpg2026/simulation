@@ -83,6 +83,14 @@ class TestStartCountdown:
         for call in mock_sleep.call_args_list:
             assert call[0][0] == pytest.approx(1.0)
 
+    @patch("sim_teleop.events.base.time.sleep")
+    def test_fractional_delay_sleeps_remainder(self, mock_sleep):
+        """start_delay_s=2.7 时倒计时 2 秒 + 额外 0.7 秒。"""
+        trigger = MockEventTrigger([], start_delay_s=2.7)
+        trigger.run_start_countdown()
+        sleep_args = [c[0][0] for c in mock_sleep.call_args_list]
+        assert sleep_args == [pytest.approx(1.0), pytest.approx(1.0), pytest.approx(0.7)]
+
 
 # ── end_delay_s 缓冲 ──────────────────────────────────────────────
 
