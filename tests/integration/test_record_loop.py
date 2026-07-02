@@ -592,3 +592,26 @@ class TestSimRecordWithEventTrigger:
 
             # rerecord 的 episode 被 clear，最终只保存了 1 个 episode
             assert dataset.meta.total_episodes == 1
+
+    def test_zero_frame_stop_does_not_crash(self, pipeline):
+        """start → stop（零帧）不崩溃：空 episode 被跳过。"""
+        robot, teleop = pipeline
+
+        events = ["start", "stop"]
+        trigger = MockEventTrigger(events)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = os.path.join(tmpdir, "dataset")
+            features = build_features_dict(
+                robot.observation_features, robot.action_features
+            )
+            dataset = LeRobotDataset.create(
+                repo_id="test/zero_frame",
+                fps=30, features=features, root=root, use_videos=False,
+            )
+
+            # 不应抛出异常
+            sim_record(
+                robot, teleop, dataset=dataset, fps=30,
+                n_episodes=1, event_trigger=trigger,
+            )

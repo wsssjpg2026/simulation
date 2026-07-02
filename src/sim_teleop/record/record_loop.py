@@ -147,8 +147,14 @@ def sim_record(
 
             if result == "stop":
                 if dataset is not None:
-                    dataset.save_episode()
-                    logger.info("Episode %d saved (stop)", episode_idx + 1)
+                    try:
+                        dataset.save_episode()
+                        logger.info("Episode %d saved (stop)", episode_idx + 1)
+                    except Exception:
+                        logger.warning(
+                            "Episode %d has no frames, skipping save (stop)",
+                            episode_idx + 1,
+                        )
                 logger.info("Recording stopped by user")
                 return
 

@@ -88,7 +88,6 @@ class EventTrigger(ABC):
         if frac > 0:
             time.sleep(frac)
 
-        print("\r  录制开始!      ")
         logger.info("Recording started (countdown %.1fs)", self.start_delay_s)
 
     def start_end_buffer(self) -> None:
@@ -98,7 +97,7 @@ class EventTrigger(ABC):
         缓冲是否结束。end_delay_s=0 时立即标记为完成。
         """
         self._end_buffer_start = time.perf_counter()
-        logger.info("End buffer started (%.1fs)", self.end_delay_s)
+        logger.debug("End buffer started (%.1fs)", self.end_delay_s)
 
     def is_end_buffer_done(self) -> bool:
         """判断结束缓冲是否已超时。
