@@ -239,7 +239,7 @@ class SimRobot:
     def _resolve_safety_config(
         self, safety_config: SafetyConfig | dict | None
     ) -> SafetyConfig:
-        """解析安全配置：显式参数 > scene_config 的 robot.safety > 默认。
+        """解析安全配置：显式参数 → scene_config 的 robot.safety → 默认。
 
         当 scene_config 是 YAML 文件路径时，读取文件内容提取 safety 段。
         """

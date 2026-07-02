@@ -109,7 +109,8 @@ def sim_record(
     obs_keys = list(robot.observation_features.keys())
     act_keys = list(robot.action_features.keys())
     frame_dt = 1.0 / fps
-    health_check_interval = max(1, fps * 2)  # 每 ~2 秒检查一次 ROS topic 健康
+    # 每 ~2 秒检查一次 ROS topic 健康（fps * 2 帧 = 2 秒）
+    health_check_interval = max(1, fps * 2)
 
     if event_trigger is not None:
         event_trigger.connect()
@@ -273,7 +274,7 @@ def _record_episode_fixed(
             actual_fps = 1.0 / max(total_dt, 1e-6)
             logger.info(
                 "Episode %d: frame %d/%d (%.1f Hz)",
-                episode_idx, frame_idx + 1, n_frames, actual_fps,
+                episode_idx + 1, frame_idx + 1, n_frames, actual_fps,
             )
 
     logger.info(
@@ -317,9 +318,10 @@ def _record_episode_events(
 
         event = trigger.poll()
         if event == "stop":
+            logger.info("Episode %d ended (stop, %d frames)", episode_idx + 1, frame_idx)
             return "stop"
         if event == "start":
-            logger.info("Rerecord requested (episode %d)", episode_idx + 1)
+            logger.info("Episode %d ended (rerecord, %d frames)", episode_idx + 1, frame_idx)
             return "rerecord"
         if event == "end" and not end_received:
             trigger.start_end_buffer()

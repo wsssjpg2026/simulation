@@ -287,6 +287,14 @@ class ROSPoseSource(PoseSource):
             )
             result["pose_stale"] = pose_stale
             result["gripper_stale"] = gripper_stale
+            pose_stale_elapsed = (
+                now - self._pose_timestamps[-1]
+                if len(self._pose_timestamps) > 0 else 0.0
+            )
+            gripper_stale_elapsed = (
+                now - self._gripper_timestamps[-1]
+                if len(self._gripper_timestamps) > 0 else 0.0
+            )
 
         if pose_freq is not None and self._expected_pose_freq is not None:
             ratio = pose_freq / self._expected_pose_freq
@@ -312,13 +320,13 @@ class ROSPoseSource(PoseSource):
             logger.warning(
                 "ROSPoseSource[%s] pose data stale: %.2fs no update",
                 self._side,
-                self._staleness_timeout_s,
+                pose_stale_elapsed,
             )
         if gripper_stale:
             logger.warning(
                 "ROSPoseSource[%s] gripper data stale: %.2fs no update",
                 self._side,
-                self._staleness_timeout_s,
+                gripper_stale_elapsed,
             )
 
         return result
