@@ -167,6 +167,7 @@ class SimRobot:
             sim_freq=self._sim_freq,
             renderer=self._renderer,
             collision_monitor=self._collision_monitor,
+            joint_limit_monitor=self._joint_limit_monitor,
             safety_check_interval=self._safety_config.safety_check_interval,
         )
         self._initial_full_qpos = self._model.qpos0.copy()
@@ -323,16 +324,13 @@ class SimRobot:
                 joint_angles,
             )
 
-        # 关节超限检测
+        # 关节超限检测（即时预检，sim 线程也定期检测）
         if self._joint_limit_monitor is not None:
             violations = self._joint_limit_monitor.check(joint_angles)
             for v in violations:
                 logger.warning(
-                    "关节超限: %s value=%.4f %s limit=%.4f",
-                    v.joint_name,
-                    v.value,
-                    v.kind,
-                    v.limit,
+                    "Joint limit (IK output): %s value=%.4f %s limit=%.4f",
+                    v.joint_name, v.value, v.kind, v.limit,
                 )
 
         self._sim_thread.set_target_qpos(self._full_qpos_from_joints(joint_angles))

@@ -48,8 +48,8 @@
 
     <!-- 双手位姿定位器（内联，不启 rviz） -->
     <node name="pika_double_locator" type="pika_double_locator_node" pkg="pika_locator" output="screen">
-        <param name="left_hand_code" value="$(optenv pika_L_code LHR-AD79F9D0)"/>
-        <param name="right_hand_code" value="$(optenv pika_R_code LHR-54CBB9B3)"/>
+        <param name="left_hand_code" value="$(optenv pika_L_code)"/>
+        <param name="right_hand_code" value="$(optenv pika_R_code)"/>
         <param name="dist_limit" value="0.2"/>
         <param name="angle_limit" value="0.2"/>
         <param name="linear_limit" value="5"/>

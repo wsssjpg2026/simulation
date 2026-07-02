@@ -109,6 +109,7 @@ def sim_record(
     obs_keys = list(robot.observation_features.keys())
     act_keys = list(robot.action_features.keys())
     frame_dt = 1.0 / fps
+    health_check_interval = max(1, fps * 2)  # 每 ~2 秒检查一次 ROS topic 健康
 
     if event_trigger is not None:
         event_trigger.connect()
@@ -143,6 +144,7 @@ def sim_record(
                 _record_episode_fixed(
                     robot, teleop, dataset, obs_keys, act_keys,
                     frame_dt, n_frames, single_task, episode_idx,
+                    health_check_interval=health_check_interval,
                 )
 
             if result == "stop":
@@ -216,7 +218,7 @@ def _record_frame(
     act_keys: list[str],
     single_task: str,
 ) -> None:
-    """录制单帧：step → obs → action → send → add_frame。"""
+    """录制单帧：step -> obs -> action -> send -> add_frame。"""
     if hasattr(teleop, "step"):
         teleop.step()
 
@@ -233,6 +235,13 @@ def _record_frame(
         dataset.add_frame(frame)
 
 
+def _check_pose_health(teleop: Any) -> None:
+    """如果有 check_health 方法则调用，检测 ROS topic 频率/数据过期。"""
+    pose_source = getattr(teleop, "_pose_source", None)
+    if pose_source is not None and hasattr(pose_source, "check_health"):
+        pose_source.check_health()
+
+
 def _record_episode_fixed(
     robot: Any,
     teleop: Any,
@@ -243,12 +252,16 @@ def _record_episode_fixed(
     n_frames: int,
     single_task: str,
     episode_idx: int,
+    health_check_interval: int = 60,
 ) -> None:
     """固定帧数录制（无 EventTrigger 时的原有行为）。"""
     for frame_idx in range(n_frames):
         loop_start = time.perf_counter()
 
         _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
+
+        if (frame_idx + 1) % health_check_interval == 0:
+            _check_pose_health(teleop)
 
         elapsed = time.perf_counter() - loop_start
         sleep_time = frame_dt - elapsed
@@ -317,6 +330,8 @@ def _record_episode_events(
         _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
 
         frame_idx += 1
+        if frame_idx % 60 == 0:
+            _check_pose_health(teleop)
         if frame_idx % 30 == 0:
             elapsed = time.perf_counter() - loop_start
             actual_fps = 1.0 / max(elapsed, 1e-6)

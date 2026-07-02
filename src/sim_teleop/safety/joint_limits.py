@@ -56,6 +56,7 @@ class JointLimitMonitor:
         custom_limits = custom_limits or {}
         self._limits: dict[str, tuple[float, float]] = {}
 
+        qpos_adr: list[int] = []
         for name in joint_names:
             if name in custom_limits and custom_limits[name] is not None:
                 self._limits[name] = custom_limits[name]
@@ -66,6 +67,10 @@ class JointLimitMonitor:
                 low = float(model.jnt_range[jid, 0])
                 high = float(model.jnt_range[jid, 1])
                 self._limits[name] = (low, high)
+            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+            qpos_adr.append(int(model.jnt_qposadr[jid]))
+
+        self._qpos_adr = np.array(qpos_adr, dtype=int)
 
         logger.debug(
             "JointLimitMonitor initialized for %d joints: %s",
@@ -77,6 +82,11 @@ class JointLimitMonitor:
     def limits(self) -> dict[str, tuple[float, float]]:
         """已解析的关节限位字典（自定义覆盖 + MJCF 自动读取后）。"""
         return dict(self._limits)
+
+    @property
+    def qpos_adr(self) -> np.ndarray:
+        """各关节在完整 qpos 向量中的地址索引。"""
+        return self._qpos_adr
 
     def check(self, qpos_values: np.ndarray) -> list[JointLimitViolation]:
         """检查关节角度是否超限。

@@ -16,7 +16,13 @@ from sim_teleop.logging_config import setup_logging
 
 
 def _init_logging(log_dir: str | Path | None = None) -> None:
-    """初始化结构化日志（文件 + 终端双输出）。"""
+    """初始化结构化日志（文件 + 终端双输出）。
+
+    默认日志目录为 data/<command>/logs/，按 PRD Issue 008 要求。
+    """
+    if log_dir is None:
+        cmd = "record" if "record" in sys.argv else "teleoperate"
+        log_dir = Path("data") / cmd / "logs"
     setup_logging(log_dir=log_dir)
 
 

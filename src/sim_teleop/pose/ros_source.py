@@ -287,7 +287,7 @@ class ROSPoseSource(PoseSource):
             ratio = pose_freq / self._expected_pose_freq
             if ratio < (1.0 - self._freq_tolerance) or ratio > (1.0 + self._freq_tolerance):
                 logger.warning(
-                    "ROSPoseSource[%s] pose 频率异常: %.1fHz (期望 %.1fHz)",
+                    "ROSPoseSource[%s] pose freq abnormal: %.1fHz (expected %.1fHz)",
                     self._side,
                     pose_freq,
                     self._expected_pose_freq,
@@ -297,7 +297,7 @@ class ROSPoseSource(PoseSource):
             ratio = gripper_freq / self._expected_gripper_freq
             if ratio < (1.0 - self._freq_tolerance) or ratio > (1.0 + self._freq_tolerance):
                 logger.warning(
-                    "ROSPoseSource[%s] gripper 频率异常: %.1fHz (期望 %.1fHz)",
+                    "ROSPoseSource[%s] gripper freq abnormal: %.1fHz (expected %.1fHz)",
                     self._side,
                     gripper_freq,
                     self._expected_gripper_freq,
@@ -305,13 +305,13 @@ class ROSPoseSource(PoseSource):
 
         if pose_stale:
             logger.warning(
-                "ROSPoseSource[%s] pose 数据过期: %.2fs 无更新",
+                "ROSPoseSource[%s] pose data stale: %.2fs no update",
                 self._side,
                 self._staleness_timeout_s,
             )
         if gripper_stale:
             logger.warning(
-                "ROSPoseSource[%s] gripper 数据过期: %.2fs 无更新",
+                "ROSPoseSource[%s] gripper data stale: %.2fs no update",
                 self._side,
                 self._staleness_timeout_s,
             )

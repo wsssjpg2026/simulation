@@ -72,7 +72,7 @@ class TestCheckHealth:
         with caplog.at_level("WARNING"):
             source.check_health()
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        freq_warnings = [w for w in warnings if "频率" in w.message]
+        freq_warnings = [w for w in warnings if "freq abnormal" in w.message]
         assert len(freq_warnings) > 0
 
     def test_warning_when_data_stale(self, source, caplog):
@@ -81,7 +81,7 @@ class TestCheckHealth:
         with caplog.at_level("WARNING"):
             source.check_health()
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        stale_warnings = [w for w in warnings if "过期" in w.message]
+        stale_warnings = [w for w in warnings if "data stale" in w.message]
         assert len(stale_warnings) > 0
 
     def test_no_stale_warning_with_recent_data(self, source, caplog):
@@ -89,7 +89,7 @@ class TestCheckHealth:
         with caplog.at_level("WARNING"):
             source.check_health()
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        stale_warnings = [w for w in warnings if "过期" in w.message]
+        stale_warnings = [w for w in warnings if "data stale" in w.message]
         assert len(stale_warnings) == 0
 
     def test_returns_dict(self, source):
@@ -111,5 +111,5 @@ class TestNoExpectedFreq:
         with caplog.at_level("WARNING"):
             source.check_health()
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        freq_warnings = [w for w in warnings if "频率" in w.message]
+        freq_warnings = [w for w in warnings if "freq abnormal" in w.message]
         assert len(freq_warnings) == 0

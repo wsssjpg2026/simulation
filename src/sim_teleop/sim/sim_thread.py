@@ -23,6 +23,7 @@ import numpy as np
 
 if TYPE_CHECKING:
     from sim_teleop.safety.collision_monitor import CollisionMonitor
+    from sim_teleop.safety.joint_limits import JointLimitMonitor
     from sim_teleop.sim.renderer import CameraRenderer
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,7 @@ class SimThread:
         sim_freq: float = 500.0,
         renderer: CameraRenderer | None = None,
         collision_monitor: CollisionMonitor | None = None,
+        joint_limit_monitor: JointLimitMonitor | None = None,
         safety_check_interval: int = 50,
     ):
         self._model = model
@@ -80,6 +82,7 @@ class SimThread:
         self._dt = 1.0 / sim_freq
         self._renderer = renderer
         self._collision_monitor = collision_monitor
+        self._joint_limit_monitor = joint_limit_monitor
         self._safety_check_interval = max(1, safety_check_interval)
 
         self._lock = threading.Lock()
@@ -193,6 +196,7 @@ class SimThread:
 
         while not self._shutdown_event.is_set():
             penetration_violations = []
+            joint_violations = []
             with self._lock:
                 if len(self._ctrl_qpos_adr) > 0:
                     self._data.ctrl[:] = self._target_qpos[self._ctrl_qpos_adr]
@@ -209,22 +213,33 @@ class SimThread:
                     self._frozen_qvel = self._data.qvel.copy()
                     self._frozen_step = self._step_count
 
-                # 安全检测（可配置频率）
-                if (
-                    self._collision_monitor is not None
-                    and self._step_count % self._safety_check_interval == 0
-                ):
-                    penetration_violations = self._collision_monitor.check(self._data)
+                # 安全检测 + DEBUG 日志（可配置频率）
+                if self._step_count % self._safety_check_interval == 0:
+                    if self._collision_monitor is not None:
+                        penetration_violations = self._collision_monitor.check(
+                            self._data
+                        )
+                    if self._joint_limit_monitor is not None:
+                        ctrl_qpos = self._data.qpos[self._joint_limit_monitor.qpos_adr]
+                        joint_violations = self._joint_limit_monitor.check(ctrl_qpos)
+                        logger.debug(
+                            "Sim qpos (step %d): %s",
+                            self._step_count,
+                            np.array2string(ctrl_qpos, precision=4),
+                        )
 
                 self._step_count += 1
 
             # 锁外记录 WARNING，避免 I/O 阻塞物理线程
             for v in penetration_violations:
                 logger.warning(
-                    "穿透检测: %s ↔ %s, depth=%.4fm",
-                    v.geom1_name,
-                    v.geom2_name,
-                    v.depth,
+                    "Penetration: %s <-> %s, depth=%.4fm",
+                    v.geom1_name, v.geom2_name, v.depth,
+                )
+            for v in joint_violations:
+                logger.warning(
+                    "Joint limit: %s value=%.4f %s limit=%.4f",
+                    v.joint_name, v.value, v.kind, v.limit,
                 )
 
             next_wakeup += step_dt
