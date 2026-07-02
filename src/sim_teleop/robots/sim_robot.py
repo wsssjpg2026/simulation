@@ -20,6 +20,9 @@ import numpy as np
 from sim_teleop.ik.base import IKSolver
 from sim_teleop.ik.dls import DLSIKSolver
 from sim_teleop.math.transforms import compute_result, pose_to_matrix, quat_to_matrix
+from sim_teleop.safety.collision_monitor import CollisionMonitor
+from sim_teleop.safety.config import SafetyConfig
+from sim_teleop.safety.joint_limits import JointLimitMonitor
 from sim_teleop.scene.builder import SceneBuilder
 from sim_teleop.sim.renderer import CameraRenderer
 from sim_teleop.sim.sim_thread import SimThread
@@ -68,6 +71,7 @@ class SimRobot:
         sim_freq: float = 500.0,
         scene_config: dict | str | Path | None = None,
         camera_configs: list[CameraConfig] | None = None,
+        safety_config: SafetyConfig | dict | None = None,
     ):
         if mjcf_path is None and scene_config is None:
             raise ValueError("必须提供 mjcf_path 或 scene_config 之一")
@@ -81,6 +85,7 @@ class SimRobot:
         self._sim_freq = sim_freq
         self._scene_config = scene_config
         self._camera_configs = camera_configs
+        self._safety_config = self._resolve_safety_config(safety_config)
 
         self._model: mujoco.MjModel | None = None
         self._site_id: int | None = None
@@ -95,6 +100,11 @@ class SimRobot:
         self._initial_full_qpos: np.ndarray | None = None
         self._home_qpos: np.ndarray | None = None
         self._reset_duration_s: float = 3.0
+
+        # 安全监控
+        self._joint_limit_monitor: JointLimitMonitor | None = None
+        self._collision_monitor: CollisionMonitor | None = None
+        self._ik_call_count = 0
 
     # ── LeRobot Robot 接口 ────────────────────────────────────────
 
@@ -150,8 +160,14 @@ class SimRobot:
             )
             self._camera_shapes = self._renderer.shapes
 
+        self._init_safety_monitors()
+
         self._sim_thread = SimThread(
-            self._model, sim_freq=self._sim_freq, renderer=self._renderer
+            self._model,
+            sim_freq=self._sim_freq,
+            renderer=self._renderer,
+            collision_monitor=self._collision_monitor,
+            safety_check_interval=self._safety_config.safety_check_interval,
         )
         self._initial_full_qpos = self._model.qpos0.copy()
         self._sim_thread.start()
@@ -215,6 +231,40 @@ class SimRobot:
         )
         return model
 
+    def _resolve_safety_config(
+        self, safety_config: SafetyConfig | dict | None
+    ) -> SafetyConfig:
+        """解析安全配置：显式参数 > scene_config 的 robot.safety > 默认。"""
+        if isinstance(safety_config, SafetyConfig):
+            return safety_config
+        if isinstance(safety_config, dict):
+            return SafetyConfig.from_dict(safety_config)
+        if self._scene_config is not None and isinstance(self._scene_config, dict):
+            robot_cfg = self._scene_config.get("robot", {})
+            safety_dict = robot_cfg.get("safety")
+            if safety_dict is not None:
+                return SafetyConfig.from_dict(safety_dict)
+        return SafetyConfig()
+
+    def _init_safety_monitors(self) -> None:
+        """在 connect() 中创建安全监控器（关节限位 + 碰撞穿透）。"""
+        if self._safety_config.joint_limits_enabled:
+            self._joint_limit_monitor = JointLimitMonitor(
+                self._model,
+                self._joint_names,
+                custom_limits=self._safety_config.joint_custom_limits or None,
+            )
+            logger.info("关节超限检测已启用")
+        if self._safety_config.collision_enabled:
+            self._collision_monitor = CollisionMonitor(
+                self._model,
+                warning_threshold=self._safety_config.penetration_warning_threshold,
+            )
+            logger.info(
+                "穿透检测已启用: threshold=%.4fm",
+                self._safety_config.penetration_warning_threshold,
+            )
+
     def get_observation(self) -> dict[str, float | np.ndarray]:
         """返回当前关节状态和相机图像（原子快照）。
 
@@ -259,7 +309,32 @@ class SimRobot:
         snap = self._sim_thread.get_snapshot()
         current_qpos = np.array([snap.qpos[adr] for adr in self._qpos_adr])
 
+        t0 = time.perf_counter()
         joint_angles = self._ik_solver.solve(target_pos, target_quat, current_qpos)
+        ik_dt_ms = (time.perf_counter() - t0) * 1000.0
+
+        # IK 求解时间（可配置采样频率）
+        self._ik_call_count += 1
+        if self._ik_call_count % self._safety_config.ik_log_interval == 0:
+            logger.debug(
+                "IK solve: %.2fms | target_pos=%s | joints=%s",
+                ik_dt_ms,
+                target_pos,
+                joint_angles,
+            )
+
+        # 关节超限检测
+        if self._joint_limit_monitor is not None:
+            violations = self._joint_limit_monitor.check(joint_angles)
+            for v in violations:
+                logger.warning(
+                    "关节超限: %s value=%.4f %s limit=%.4f",
+                    v.joint_name,
+                    v.value,
+                    v.kind,
+                    v.limit,
+                )
+
         self._sim_thread.set_target_qpos(self._full_qpos_from_joints(joint_angles))
 
         return {f"{name}.pos": float(angle) for name, angle in zip(self._joint_names, joint_angles)}

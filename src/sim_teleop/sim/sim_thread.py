@@ -22,6 +22,7 @@ import mujoco
 import numpy as np
 
 if TYPE_CHECKING:
+    from sim_teleop.safety.collision_monitor import CollisionMonitor
     from sim_teleop.sim.renderer import CameraRenderer
 
 logger = logging.getLogger(__name__)
@@ -70,12 +71,16 @@ class SimThread:
         model: mujoco.MjModel,
         sim_freq: float = 500.0,
         renderer: CameraRenderer | None = None,
+        collision_monitor: CollisionMonitor | None = None,
+        safety_check_interval: int = 50,
     ):
         self._model = model
         self._data = mujoco.MjData(model)
         self._sim_freq = sim_freq
         self._dt = 1.0 / sim_freq
         self._renderer = renderer
+        self._collision_monitor = collision_monitor
+        self._safety_check_interval = max(1, safety_check_interval)
 
         self._lock = threading.Lock()
         self._target_qpos = model.qpos0.copy()
@@ -187,6 +192,7 @@ class SimThread:
         next_wakeup = time.perf_counter()
 
         while not self._shutdown_event.is_set():
+            penetration_violations = []
             with self._lock:
                 if len(self._ctrl_qpos_adr) > 0:
                     self._data.ctrl[:] = self._target_qpos[self._ctrl_qpos_adr]
@@ -203,7 +209,23 @@ class SimThread:
                     self._frozen_qvel = self._data.qvel.copy()
                     self._frozen_step = self._step_count
 
+                # 安全检测（可配置频率）
+                if (
+                    self._collision_monitor is not None
+                    and self._step_count % self._safety_check_interval == 0
+                ):
+                    penetration_violations = self._collision_monitor.check(self._data)
+
                 self._step_count += 1
+
+            # 锁外记录 WARNING，避免 I/O 阻塞物理线程
+            for v in penetration_violations:
+                logger.warning(
+                    "穿透检测: %s ↔ %s, depth=%.4fm",
+                    v.geom1_name,
+                    v.geom2_name,
+                    v.depth,
+                )
 
             next_wakeup += step_dt
             sleep_time = next_wakeup - time.perf_counter()

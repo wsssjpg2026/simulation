@@ -1,0 +1,115 @@
+"""结构化日志配置单元测试（Issue 008）。"""
+
+from __future__ import annotations
+
+import logging
+import re
+
+import pytest
+
+from sim_teleop.logging_config import setup_logging, teardown_logging
+
+
+@pytest.fixture
+def clean_logging():
+    """每个测试前后清理 root logger，避免 handler 堆积。"""
+    root = logging.getLogger()
+    saved_handlers = root.handlers[:]
+    saved_level = root.level
+    root.handlers.clear()
+    yield root
+    root.handlers.clear()
+    root.handlers.extend(saved_handlers)
+    root.setLevel(saved_level)
+
+
+class TestSetupLogging:
+    def test_returns_log_file_path(self, tmp_path, clean_logging):
+        log_path = setup_logging(log_dir=tmp_path)
+        assert log_path is not None
+        assert log_path.parent == tmp_path
+        assert log_path.suffix == ".log"
+
+    def test_creates_log_dir_if_not_exists(self, tmp_path, clean_logging):
+        log_dir = tmp_path / "data" / "test_dataset" / "logs"
+        log_path = setup_logging(log_dir=log_dir)
+        assert log_path is not None
+        assert log_dir.exists()
+
+    def test_log_file_has_timestamp(self, tmp_path, clean_logging):
+        log_path = setup_logging(log_dir=tmp_path)
+        assert re.match(r"\d{8}_\d{6}\.log", log_path.name), (
+            f"文件名 {log_path.name} 不符合 YYYYMMDD_HHMMSS.log 格式"
+        )
+
+    def test_console_and_file_handlers_added(self, tmp_path, clean_logging):
+        setup_logging(log_dir=tmp_path)
+        root = logging.getLogger()
+        handler_types = {type(h) for h in root.handlers}
+        assert logging.FileHandler in handler_types or any(
+            issubclass(t, logging.FileHandler) for t in handler_types
+        )
+        assert logging.StreamHandler in handler_types or any(
+            issubclass(t, logging.StreamHandler) for t in handler_types
+        )
+
+    def test_root_level_set_to_debug(self, tmp_path, clean_logging):
+        setup_logging(log_dir=tmp_path, root_level="DEBUG")
+        assert logging.getLogger().level == logging.DEBUG
+
+
+class TestLogOutput:
+    def test_message_written_to_file(self, tmp_path, clean_logging):
+        log_path = setup_logging(log_dir=tmp_path)
+        test_logger = logging.getLogger("test_module")
+        test_logger.info("test message 12345")
+        # flush file handler
+        for h in logging.getLogger().handlers:
+            h.flush()
+        content = log_path.read_text()
+        assert "test message 12345" in content
+
+    def test_message_has_level(self, tmp_path, clean_logging):
+        log_path = setup_logging(log_dir=tmp_path)
+        logging.getLogger("test_module").warning("warn msg")
+        for h in logging.getLogger().handlers:
+            h.flush()
+        content = log_path.read_text()
+        assert "WARNING" in content
+
+    def test_message_has_module_name(self, tmp_path, clean_logging):
+        log_path = setup_logging(log_dir=tmp_path)
+        logging.getLogger("my_special_module").info("hello")
+        for h in logging.getLogger().handlers:
+            h.flush()
+        content = log_path.read_text()
+        assert "my_special_module" in content
+
+    def test_debug_filtered_on_console(self, tmp_path, clean_logging):
+        """console_level=INFO 时，DEBUG 消息不应出现在终端 handler。"""
+        setup_logging(log_dir=tmp_path, console_level="INFO")
+        root = logging.getLogger()
+        console_handlers = [
+            h for h in root.handlers
+            if isinstance(h, logging.StreamHandler)
+            and not isinstance(h, logging.FileHandler)
+        ]
+        assert all(h.level == logging.INFO for h in console_handlers)
+
+    def test_file_captures_debug(self, tmp_path, clean_logging):
+        """file_level=DEBUG 时，DEBUG 消息应出现在文件中。"""
+        log_path = setup_logging(log_dir=tmp_path, file_level="DEBUG")
+        logging.getLogger("test_debug_mod").debug("debug detail xyz")
+        for h in logging.getLogger().handlers:
+            if isinstance(h, logging.FileHandler):
+                h.flush()
+        content = log_path.read_text()
+        assert "debug detail xyz" in content
+
+
+class TestTeardown:
+    def test_teardown_removes_handlers(self, tmp_path, clean_logging):
+        setup_logging(log_dir=tmp_path)
+        assert len(logging.getLogger().handlers) > 0
+        teardown_logging()
+        assert len(logging.getLogger().handlers) == 0

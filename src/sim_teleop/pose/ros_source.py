@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
+from collections import deque
 
 import numpy as np
 
@@ -56,6 +58,10 @@ class ROSPoseSource(PoseSource):
         gripper_topic: str | None = None,
         connect_timeout_s: float = 2.0,
         gripper_max_distance: float = 0.098,
+        expected_pose_freq: float | None = None,
+        expected_gripper_freq: float | None = None,
+        freq_tolerance: float = 0.3,
+        staleness_timeout_s: float = 1.0,
     ):
         if side not in _VALID_SIDES:
             raise ValueError(f"side must be 'left' or 'right', got '{side}'")
@@ -67,6 +73,14 @@ class ROSPoseSource(PoseSource):
         self._gripper_topic = gripper_topic or f"/gripper_{suffix}/data"
         self._connect_timeout_s = connect_timeout_s
         self._gripper_max_distance = gripper_max_distance
+
+        # 频率监控
+        self._expected_pose_freq = expected_pose_freq
+        self._expected_gripper_freq = expected_gripper_freq
+        self._freq_tolerance = freq_tolerance
+        self._staleness_timeout_s = staleness_timeout_s
+        self._pose_timestamps: deque[float] = deque(maxlen=100)
+        self._gripper_timestamps: deque[float] = deque(maxlen=100)
 
         self._position: np.ndarray | None = None
         self._rotation: np.ndarray | None = None  # [w, x, y, z]
@@ -195,6 +209,106 @@ class ROSPoseSource(PoseSource):
                 raise RuntimeError("No gripper data received yet")
             return self._gripper
 
+    # ── 频率监控（Issue 008）─────────────────────────────────────
+
+    def _record_pose_timestamp(self, ts: float | None = None) -> None:
+        """记录 pose 消息到达时间戳（回调中调用）。"""
+        t = ts if ts is not None else time.monotonic()
+        with self._lock:
+            self._pose_timestamps.append(t)
+
+    def _record_gripper_timestamp(self, ts: float | None = None) -> None:
+        """记录 gripper 消息到达时间戳（回调中调用）。"""
+        t = ts if ts is not None else time.monotonic()
+        with self._lock:
+            self._gripper_timestamps.append(t)
+
+    def _compute_freq(self, timestamps: deque[float]) -> float | None:
+        """从时间戳列表计算实际频率。"""
+        if len(timestamps) < 2:
+            return None
+        ts_list = list(timestamps)
+        duration = ts_list[-1] - ts_list[0]
+        if duration <= 0:
+            return None
+        return (len(ts_list) - 1) / duration
+
+    def get_pose_frequency(self) -> float | None:
+        """返回 pose 消息实际频率（Hz），数据不足时返回 None。"""
+        with self._lock:
+            return self._compute_freq(self._pose_timestamps)
+
+    def get_gripper_frequency(self) -> float | None:
+        """返回 gripper 消息实际频率（Hz），数据不足时返回 None。"""
+        with self._lock:
+            return self._compute_freq(self._gripper_timestamps)
+
+    def check_health(self) -> dict[str, float | bool | None]:
+        """检查 pose/gripper 数据健康状态，异常时记录 WARNING。
+
+        Returns:
+            dict 包含 pose_freq、gripper_freq、pose_stale、gripper_stale
+        """
+        now = time.monotonic()
+        result: dict[str, float | bool | None] = {
+            "pose_freq": None,
+            "gripper_freq": None,
+            "pose_stale": False,
+            "gripper_stale": False,
+        }
+
+        with self._lock:
+            pose_freq = self._compute_freq(self._pose_timestamps)
+            gripper_freq = self._compute_freq(self._gripper_timestamps)
+            result["pose_freq"] = pose_freq
+            result["gripper_freq"] = gripper_freq
+
+            pose_stale = (
+                len(self._pose_timestamps) > 0
+                and (now - self._pose_timestamps[-1]) > self._staleness_timeout_s
+            )
+            gripper_stale = (
+                len(self._gripper_timestamps) > 0
+                and (now - self._gripper_timestamps[-1]) > self._staleness_timeout_s
+            )
+            result["pose_stale"] = pose_stale
+            result["gripper_stale"] = gripper_stale
+
+        if pose_freq is not None and self._expected_pose_freq is not None:
+            ratio = pose_freq / self._expected_pose_freq
+            if ratio < (1.0 - self._freq_tolerance) or ratio > (1.0 + self._freq_tolerance):
+                logger.warning(
+                    "ROSPoseSource[%s] pose 频率异常: %.1fHz (期望 %.1fHz)",
+                    self._side,
+                    pose_freq,
+                    self._expected_pose_freq,
+                )
+
+        if gripper_freq is not None and self._expected_gripper_freq is not None:
+            ratio = gripper_freq / self._expected_gripper_freq
+            if ratio < (1.0 - self._freq_tolerance) or ratio > (1.0 + self._freq_tolerance):
+                logger.warning(
+                    "ROSPoseSource[%s] gripper 频率异常: %.1fHz (期望 %.1fHz)",
+                    self._side,
+                    gripper_freq,
+                    self._expected_gripper_freq,
+                )
+
+        if pose_stale:
+            logger.warning(
+                "ROSPoseSource[%s] pose 数据过期: %.2fs 无更新",
+                self._side,
+                self._staleness_timeout_s,
+            )
+        if gripper_stale:
+            logger.warning(
+                "ROSPoseSource[%s] gripper 数据过期: %.2fs 无更新",
+                self._side,
+                self._staleness_timeout_s,
+            )
+
+        return result
+
     # ── ROS 回调（rospy 在独立线程中调用）────────────────────────
 
     def _pose_callback(self, msg) -> None:
@@ -219,6 +333,7 @@ class ROSPoseSource(PoseSource):
         with self._lock:
             self._position = pos
             self._rotation = rot
+            self._pose_timestamps.append(time.monotonic())
             if not self._pose_received:
                 self._pose_received = True
                 logger.debug(
@@ -239,6 +354,7 @@ class ROSPoseSource(PoseSource):
 
         with self._lock:
             self._gripper = normalized
+            self._gripper_timestamps.append(time.monotonic())
             if not self._gripper_received:
                 self._gripper_received = True
                 logger.debug(
