@@ -29,7 +29,10 @@ robot:
       gripper_joint: "gripper_joint_l"
       gripper_range: [0.0, 0.098]     # Pika 夹爪 distance (米) → MuJoCo ctrlrange 映射
       motion_scale: 1.0               # 运动缩放因子 (1.0 = 1:1)
-      r_adjust: null                  # Pika→EE 坐标系对齐旋转 (null=自动推断 z 朝前)
+      # Pika base_link → MuJoCo world 坐标系对齐旋转 [roll, pitch, yaw]
+      # 实测：Pika -y = MuJoCo +x (前), Pika +z = MuJoCo +z (上), Pika +x = MuJoCo +y (左)
+      # = 绕 z 轴旋转 +90°
+      r_adjust: [0.0, 0.0, 1.5708]
 
     right:
       joints: ["joint_1_r", "joint_2_r", "joint_3_r", "joint_4_r", "joint_5_r", "joint_6_r"]
@@ -37,7 +40,7 @@ robot:
       gripper_joint: "gripper_joint_r"
       gripper_range: [0.0, 0.098]
       motion_scale: 1.0
-      r_adjust: null
+      r_adjust: [0.0, 0.0, 1.5708]
 
   # 非遥操关节保持策略（人形机器人用，双臂场景留空）
   extra_joints:

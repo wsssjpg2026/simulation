@@ -465,6 +465,7 @@ class SimRobot:
         for side, channel in self._arms.items():
             arm_action = action[side] if side in action else action
             delta_pos = arm_action["delta_pos"]
+            delta_quat = arm_action["delta_quat"]
 
             # 死区滤波：ΔT 平移小于阈值时保持上一帧目标，过滤静止噪声
             if (
@@ -476,12 +477,20 @@ class SimRobot:
                 if channel.T_zero is None:
                     self.reset_reference()
 
-                # 世界坐标系增量映射：target = T_zero_pos + scale * delta_pos
-                # 手向前(world +x) → 臂向前；手向左(world +y) → 臂向左
-                # 旋转部分固定在 T_zero 方向（不做旋转遥操，避免 IK 不稳定）
-                target_pos = channel.T_zero[:3, 3] + channel.scale * np.asarray(delta_pos)
+                # 位置：R_adjust 将 base_link 位移对齐到 MuJoCo world
+                # forward(Pika -y) → MuJoCo +x, up(Pika +z) → MuJoCo +z
+                r_adj = channel.r_adjust[:3, :3]
+                adjusted_pos = r_adj @ np.asarray(delta_pos)
+                target_pos = channel.T_zero[:3, 3] + channel.scale * adjusted_pos
+
+                # 旋转：相对旋转经 R_adjust 对齐后叠加到 T_zero 方向
+                delta_R = np.zeros(9)
+                mujoco.mju_quat2Mat(delta_R, np.asarray(delta_quat))
+                delta_R = delta_R.reshape(3, 3)
+                adjusted_R = r_adj @ delta_R @ r_adj.T
+                target_R = channel.T_zero[:3, :3] @ adjusted_R
                 target_quat = np.zeros(4)
-                mujoco.mju_mat2Quat(target_quat, channel.T_zero[:3, :3].flatten())
+                mujoco.mju_mat2Quat(target_quat, target_R.flatten())
 
                 current_qpos = np.array([snap.qpos[adr] for adr in channel.qpos_adr])
 
