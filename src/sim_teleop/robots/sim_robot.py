@@ -248,21 +248,21 @@ class SimRobot:
         return SafetyConfig()
 
     def _init_safety_monitors(self) -> None:
-        """在 connect() 中创建安全监控器（关节限位 + 碰撞穿透）。"""
+        """Create safety monitors during connect()."""
         if self._safety_config.joint_limits_enabled:
             self._joint_limit_monitor = JointLimitMonitor(
                 self._model,
                 self._joint_names,
                 custom_limits=self._safety_config.joint_custom_limits or None,
             )
-            logger.info("关节超限检测已启用")
+            logger.info("Joint limit monitor enabled")
         if self._safety_config.collision_enabled:
             self._collision_monitor = CollisionMonitor(
                 self._model,
                 warning_threshold=self._safety_config.penetration_warning_threshold,
             )
             logger.info(
-                "穿透检测已启用: threshold=%.4fm",
+                "Collision monitor enabled: threshold=%.4fm",
                 self._safety_config.penetration_warning_threshold,
             )
 
@@ -318,9 +318,10 @@ class SimRobot:
         self._ik_call_count += 1
         if self._ik_call_count % self._safety_config.ik_log_interval == 0:
             logger.debug(
-                "IK solve: %.2fms | target_pos=%s | joints=%s",
+                "IK solve: %.2fms | target_pos=%s | target_quat=%s | joints=%s",
                 ik_dt_ms,
                 target_pos,
+                target_quat,
                 joint_angles,
             )
 

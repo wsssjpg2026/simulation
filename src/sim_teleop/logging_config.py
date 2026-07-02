@@ -28,8 +28,9 @@ def setup_logging(
     console_level: str = "INFO",
     file_level: str = "DEBUG",
     root_level: str = "DEBUG",
+    module_levels: dict[str, str] | None = None,
 ) -> Path | None:
-    """配置结构化日志（文件 + 终端双输出）。
+    """配置结构化日志（文件 + 终端双输出，按模块和级别过滤）。
 
     Args:
         log_dir: 日志文件目录。None 时不创建文件 handler。
@@ -37,6 +38,9 @@ def setup_logging(
         console_level: 终端输出级别（DEBUG/INFO/WARNING/ERROR）
         file_level: 文件输出级别（建议 DEBUG，保留完整记录）
         root_level: root logger 级别（需 <= min(console, file) 以放行所有消息）
+        module_levels: 按模块名设置级别，覆盖全局设置。
+            例如 ``{"sim_teleop.sim": "WARNING", "rospy": "WARNING"}``
+            可在调试 IK 时降低 sim 线程噪声，或抑制第三方库日志。
 
     Returns:
         日志文件路径，或 None（未配置文件输出时）
@@ -77,11 +81,17 @@ def setup_logging(
             "Logging initialized: console only (level=%s)", console_level
         )
 
+    # 按模块设置级别（覆盖全局 handler 级别）
+    if module_levels:
+        for module_name, level_name in module_levels.items():
+            mod_logger = logging.getLogger(module_name)
+            mod_logger.setLevel(getattr(logging, level_name.upper(), logging.DEBUG))
+
     return log_path
 
 
 def teardown_logging() -> None:
-    """清理 root logger 的所有 handler。
+    """清理 root logger 的所有 handler，重置 per-module 级别。
 
     用于程序退出或测试清理。
     """
@@ -89,3 +99,9 @@ def teardown_logging() -> None:
     for handler in root.handlers:
         handler.close()
     root.handlers.clear()
+
+    # 重置被 setup_logging 设置过级别的子 logger
+    manager = root.manager
+    for name, logger_obj in manager.loggerDict.items():
+        if isinstance(logger_obj, logging.Logger):
+            logger_obj.level = logging.NOTSET

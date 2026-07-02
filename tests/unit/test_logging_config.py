@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 
 import pytest
 
 from sim_teleop.logging_config import setup_logging, teardown_logging
+
+
+def log_path_content(tmp_path: Path) -> str:
+    """Read the first .log file in tmp_path and return its content."""
+    log_files = list(tmp_path.glob("*.log"))
+    assert log_files, "No log file found"
+    for h in logging.getLogger().handlers:
+        h.flush()
+    return log_files[0].read_text()
 
 
 @pytest.fixture
@@ -113,3 +123,50 @@ class TestTeardown:
         assert len(logging.getLogger().handlers) > 0
         teardown_logging()
         assert len(logging.getLogger().handlers) == 0
+
+
+class TestModuleLevelFilter:
+    def test_module_level_overrides_root(self, tmp_path, clean_logging):
+        """module_levels 设置的模块级别应覆盖 root 级别。"""
+        setup_logging(
+            log_dir=tmp_path,
+            root_level="DEBUG",
+            module_levels={"noisy.module": "WARNING"},
+        )
+        assert logging.getLogger("noisy.module").level == logging.WARNING
+
+    def test_module_level_allows_warning_through(self, tmp_path, clean_logging):
+        """被设为 WARNING 的模块，其 INFO 消息不应写入文件。"""
+        setup_logging(
+            log_dir=tmp_path,
+            root_level="DEBUG",
+            module_levels={"chatty.lib": "WARNING"},
+        )
+        chatty = logging.getLogger("chatty.lib")
+        chatty.info("chatty info that should be suppressed")
+        chatty.warning("chatty warning that should appear")
+        for h in logging.getLogger().handlers:
+            h.flush()
+        content = log_path_content(tmp_path)
+        assert "should appear" in content
+        assert "should be suppressed" not in content
+
+    def test_other_modules_unaffected(self, tmp_path, clean_logging):
+        """一个模块的级别不应影响其他模块。"""
+        setup_logging(
+            log_dir=tmp_path,
+            root_level="DEBUG",
+            module_levels={"noisy.module": "WARNING"},
+        )
+        assert logging.getLogger("noisy.module").level == logging.WARNING
+        assert logging.getLogger("other.module").level == logging.NOTSET
+
+    def test_teardown_resets_module_levels(self, tmp_path, clean_logging):
+        """teardown 后 per-module 级别应重置。"""
+        setup_logging(
+            log_dir=tmp_path,
+            module_levels={"temp.module": "ERROR"},
+        )
+        assert logging.getLogger("temp.module").level == logging.ERROR
+        teardown_logging()
+        assert logging.getLogger("temp.module").level == logging.NOTSET
