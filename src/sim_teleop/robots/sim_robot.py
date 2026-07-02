@@ -63,6 +63,7 @@ class _ArmChannel:
     home_qpos: np.ndarray | None = None
     T_zero: np.ndarray | None = None
     ik_call_count: int = 0
+    smoothed_qpos: np.ndarray | None = None
 
 
 class SimRobot:
@@ -106,6 +107,8 @@ class SimRobot:
         scene_config: dict | str | Path | None = None,
         camera_configs: list[CameraConfig] | None = None,
         safety_config: SafetyConfig | dict | None = None,
+        target_smoothing_alpha: float = 0.3,
+        position_deadband: float = 0.001,
     ):
         if mjcf_path is None and scene_config is None:
             raise ValueError("必须提供 mjcf_path 或 scene_config 之一")
@@ -120,6 +123,8 @@ class SimRobot:
         self._scene_config = scene_config
         self._camera_configs = camera_configs
         self._safety_config = self._resolve_safety_config(safety_config)
+        self._target_smoothing_alpha = target_smoothing_alpha
+        self._position_deadband = position_deadband
 
         self._model: mujoco.MjModel | None = None
         self._qpos_adr: list[int] | None = None
@@ -348,6 +353,14 @@ class SimRobot:
         }
         self._reset_duration_s = float(reset_cfg.get("duration_s", 3.0))
 
+        # 遥操平滑参数（可在 YAML robot 段覆盖）
+        self._target_smoothing_alpha = float(
+            robot_cfg.get("target_smoothing_alpha", self._target_smoothing_alpha)
+        )
+        self._position_deadband = float(
+            robot_cfg.get("position_deadband", self._position_deadband)
+        )
+
         # 向后兼容：保留第一臂属性
         first_side = next(iter(meta.tcp_sites.keys()))
         self._site_name = meta.tcp_sites[first_side]
@@ -453,30 +466,47 @@ class SimRobot:
             arm_action = action[side] if side in action else action
             delta_pos = arm_action["delta_pos"]
             delta_quat = arm_action["delta_quat"]
-            delta_T = quat_to_matrix(delta_pos, delta_quat)
 
-            if channel.T_zero is None:
-                self.reset_reference()
+            # 死区滤波：ΔT 平移小于阈值时保持上一帧目标，过滤静止噪声
+            if (
+                channel.smoothed_qpos is not None
+                and np.linalg.norm(delta_pos) < self._position_deadband
+            ):
+                joint_angles = channel.smoothed_qpos
+            else:
+                delta_T = quat_to_matrix(delta_pos, delta_quat)
 
-            result_T = compute_result(
-                channel.T_zero, delta_T, channel.r_adjust, channel.scale
-            )
-            target_pos = result_T[:3, 3].copy()
-            target_quat = np.zeros(4)
-            mujoco.mju_mat2Quat(target_quat, result_T[:3, :3].flatten())
+                if channel.T_zero is None:
+                    self.reset_reference()
 
-            current_qpos = np.array([snap.qpos[adr] for adr in channel.qpos_adr])
-
-            t0 = time.perf_counter()
-            joint_angles = channel.ik_solver.solve(target_pos, target_quat, current_qpos)
-            ik_dt_ms = (time.perf_counter() - t0) * 1000.0
-
-            channel.ik_call_count += 1
-            if channel.ik_call_count % self._safety_config.ik_log_interval == 0:
-                logger.debug(
-                    "IK solve [%s]: %.2fms | target_pos=%s | target_quat=%s | joints=%s",
-                    side, ik_dt_ms, target_pos, target_quat, joint_angles,
+                result_T = compute_result(
+                    channel.T_zero, delta_T, channel.r_adjust, channel.scale
                 )
+                target_pos = result_T[:3, 3].copy()
+                target_quat = np.zeros(4)
+                mujoco.mju_mat2Quat(target_quat, result_T[:3, :3].flatten())
+
+                current_qpos = np.array([snap.qpos[adr] for adr in channel.qpos_adr])
+
+                t0 = time.perf_counter()
+                joint_angles = channel.ik_solver.solve(
+                    target_pos, target_quat, current_qpos
+                )
+                ik_dt_ms = (time.perf_counter() - t0) * 1000.0
+
+                channel.ik_call_count += 1
+                if channel.ik_call_count % self._safety_config.ik_log_interval == 0:
+                    logger.debug(
+                        "IK solve [%s]: %.2fms | target_pos=%s | target_quat=%s | joints=%s",
+                        side, ik_dt_ms, target_pos, target_quat, joint_angles,
+                    )
+
+                # EMA 平滑：抑制帧间 IK 目标跳变
+                if channel.smoothed_qpos is not None:
+                    a = self._target_smoothing_alpha
+                    joint_angles = a * joint_angles + (1.0 - a) * channel.smoothed_qpos
+
+            channel.smoothed_qpos = joint_angles.copy()
 
             for adr, angle in zip(channel.qpos_adr, joint_angles):
                 full_target[adr] = float(angle)
@@ -561,6 +591,10 @@ class SimRobot:
             for adr, val in zip(channel.qpos_adr, home):
                 reset_qpos[adr] = val
         self._sim_thread.reset_state(reset_qpos, np.zeros(self._model.nv))
+
+        # 清除平滑状态，使 reset 后从 home 位姿重新开始
+        for channel in self._arms.values():
+            channel.smoothed_qpos = None
 
         self.reset_reference()
         logger.info("SimRobot reset complete (duration=%.1fs)", dur)
