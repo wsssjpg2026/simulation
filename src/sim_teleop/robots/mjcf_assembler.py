@@ -121,6 +121,8 @@ class MjcfAssembler:
             suffix = suffixes.get(side, f"_{side[0]}")
             self._build_actuators(new_actuator, suffix, actuator_kp, actuator_kv)
 
+        self._build_contact_exclusions(new_root, suffixes)
+
         xml = ET.tostring(new_root, encoding="unicode")
         logger.info(
             "Dual-arm MJCF assembled: %d sides, TCP sites=%s",
@@ -152,6 +154,8 @@ class MjcfAssembler:
 
         new_actuator = ET.SubElement(new_root, "actuator")
         self._build_actuators(new_actuator, "", actuator_kp, actuator_kv)
+
+        self._build_contact_exclusions(new_root, {"single": ""})
 
         xml = ET.tostring(new_root, encoding="unicode")
         logger.info("Single-arm MJCF assembled, TCP site='%s'", tcp_name)
@@ -275,3 +279,37 @@ class MjcfAssembler:
                 pos_act.set("kp", str(kp))
                 pos_act.set("kv", str(kv))
             logger.info("Injected %d position actuators (suffix='%s')", len(joints), suffix)
+
+    def _build_contact_exclusions(
+        self,
+        new_root: ET.Element,
+        suffixes: dict[str, str],
+    ) -> None:
+        """从源 MJCF 复制 contact exclusions，为每臂添加后缀。
+
+        源 MJCF 中 <exclude body1="Link_0" body2="Link_1"/> 排除相邻 Link 碰撞。
+        不复制会导致双臂模型中相邻 Link 碰撞网格互相穿透，产生阻力阻止关节运动。
+        """
+        src_contact = self._root.find("contact")
+        if src_contact is None:
+            return
+
+        src_excludes = src_contact.findall("exclude")
+        if not src_excludes:
+            return
+
+        new_contact = ET.SubElement(new_root, "contact")
+        for suffix in suffixes.values():
+            for ex in src_excludes:
+                b1 = ex.get("body1")
+                b2 = ex.get("body2")
+                if b1 and b2:
+                    new_ex = ET.SubElement(new_contact, "exclude")
+                    new_ex.set("body1", b1 + suffix)
+                    new_ex.set("body2", b2 + suffix)
+
+        logger.info(
+            "Copied %d contact exclusions × %d arms",
+            len(src_excludes),
+            len(suffixes),
+        )
