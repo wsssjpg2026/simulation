@@ -198,9 +198,14 @@ def _teleop_loop(
 ) -> None:
     """纯遥操循环（不录制数据集）。
 
-    按控制帧率循环 step → get_action → send_action，直到 viewer 窗口关闭。
+    启动前先 robot.reset() 归位到 home_qpos（避免从 qpos0 奇异点出发），
+    再按控制帧率循环 step → get_action → send_action，直到 viewer 窗口关闭。
     """
     import time
+
+    logger.info("Moving arms to home position...")
+    robot.reset()
+    teleop.reset_reference()
 
     frame_dt = 1.0 / cfg.fps
     logger.info("Teleop loop started (close viewer window to exit)")

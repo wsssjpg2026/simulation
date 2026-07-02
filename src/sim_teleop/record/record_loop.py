@@ -128,7 +128,7 @@ def sim_record(
 
     try:
         episode_idx = 0
-        needs_reset = False
+        needs_reset = True  # 首个 episode 前也需归位（避免从 qpos0 奇异点出发）
 
         while episode_idx < n_episodes:
             if needs_reset:
