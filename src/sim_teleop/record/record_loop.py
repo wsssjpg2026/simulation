@@ -242,12 +242,13 @@ def _record_episode_events(
 
     录制循环中每帧 poll() 一次：
     - 'stop' → 立即返回 True
-    - 'end' → 记录结束时刻，继续录制 end_delay_s 秒后返回 False
+    - 'end' → trigger.start_end_buffer()，继续录制 end_delay_s 秒后返回 False
     - None → 继续录制
 
     end_delay_s=0 时收到 'end' 后不再录制额外帧。
     """
-    end_time: float | None = None
+    trigger.reset_end_buffer()
+    end_received = False
     frame_idx = 0
 
     while True:
@@ -256,22 +257,17 @@ def _record_episode_events(
         event = trigger.poll()
         if event == "stop":
             return True
-        if event == "end" and end_time is None:
-            end_time = time.perf_counter()
-            logger.info(
-                "End signal received, buffering %.1fs",
-                trigger.end_delay_s,
-            )
+        if event == "end" and not end_received:
+            trigger.start_end_buffer()
+            end_received = True
 
         # 检查缓冲是否结束（在录制帧之前，避免 off-by-one）
-        if end_time is not None:
-            elapsed_since_end = time.perf_counter() - end_time
-            if elapsed_since_end >= trigger.end_delay_s:
-                logger.info(
-                    "Episode %d ended after buffer (%d frames)",
-                    episode_idx + 1, frame_idx,
-                )
-                return False
+        if end_received and trigger.is_end_buffer_done():
+            logger.info(
+                "Episode %d ended after buffer (%d frames)",
+                episode_idx + 1, frame_idx,
+            )
+            return False
 
         _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
 

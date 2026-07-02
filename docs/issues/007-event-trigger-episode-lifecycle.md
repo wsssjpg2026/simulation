@@ -9,7 +9,7 @@ PRD: docs/prd.md
 实现可插拔的 episode 控制触发器和完整的 episode 生命周期管理。
 
 1. **EventTrigger 抽象**：`events/base.py` 定义接口 `poll() -> 'start'|'end'|'stop'|None`
-2. **KeyboardEventTrigger**：包装 LeRobot 原生键盘监听（左箭头=end、右箭头=start/rerecord、ESC=stop）
+2. **KeyboardEventTrigger**：包装 LeRobot 原生键盘监听（右箭头=end、左箭头=start/rerecord、ESC=stop）
 3. **可配置延迟**：`start_delay_s`（触发开始后等 N 秒再真正录制，带终端倒计时）、`end_delay_s`（触发结束后等 N 秒缓冲再停止录制）
 4. **Post-episode 确认**：`confirm=true` 时每段录制后终端提示保留/丢弃；`confirm=false` 自动保留
 5. **sim_record 集成**：sim_record() 用 EventTrigger 替代 LeRobot 原生 events dict

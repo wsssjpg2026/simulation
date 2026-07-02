@@ -84,6 +84,53 @@ class TestStartCountdown:
             assert call[0][0] == pytest.approx(1.0)
 
 
+# ── end_delay_s 缓冲 ──────────────────────────────────────────────
+
+
+class TestEndBuffer:
+    """end_delay_s 缓冲逻辑（base.py 方法）。"""
+
+    def test_is_done_returns_false_before_start(self):
+        """未调用 start_end_buffer() 时 is_end_buffer_done() 返回 False。"""
+        trigger = MockEventTrigger([], end_delay_s=1.0)
+        assert trigger.is_end_buffer_done() is False
+
+    def test_is_done_true_immediately_when_zero_delay(self):
+        """end_delay_s=0 时 start_end_buffer() 后 is_end_buffer_done() 立即 True。"""
+        trigger = MockEventTrigger([], end_delay_s=0.0)
+        trigger.start_end_buffer()
+        assert trigger.is_end_buffer_done() is True
+
+    @patch("sim_teleop.events.base.time.perf_counter")
+    def test_is_done_false_during_buffer(self, mock_perf):
+        """缓冲期间 is_end_buffer_done() 返回 False。"""
+        trigger = MockEventTrigger([], end_delay_s=2.0)
+        mock_perf.return_value = 100.0
+        trigger.start_end_buffer()
+
+        mock_perf.return_value = 101.0  # 1s 后，未到 2s
+        assert trigger.is_end_buffer_done() is False
+
+    @patch("sim_teleop.events.base.time.perf_counter")
+    def test_is_done_true_after_delay(self, mock_perf):
+        """缓冲超时后 is_end_buffer_done() 返回 True。"""
+        trigger = MockEventTrigger([], end_delay_s=2.0)
+        mock_perf.return_value = 100.0
+        trigger.start_end_buffer()
+
+        mock_perf.return_value = 102.5  # 2.5s 后，超过 2s
+        assert trigger.is_end_buffer_done() is True
+
+    def test_reset_clears_buffer(self):
+        """reset_end_buffer() 清除缓冲状态。"""
+        trigger = MockEventTrigger([], end_delay_s=0.0)
+        trigger.start_end_buffer()
+        assert trigger.is_end_buffer_done() is True
+
+        trigger.reset_end_buffer()
+        assert trigger.is_end_buffer_done() is False
+
+
 # ── Post-episode 确认 ──────────────────────────────────────────────
 
 

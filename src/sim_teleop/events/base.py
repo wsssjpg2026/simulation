@@ -45,6 +45,7 @@ class EventTrigger(ABC):
         self.start_delay_s = start_delay_s
         self.end_delay_s = end_delay_s
         self.confirm = confirm
+        self._end_buffer_start: float | None = None
 
     @abstractmethod
     def connect(self) -> None:
@@ -83,6 +84,33 @@ class EventTrigger(ABC):
             time.sleep(1.0)
         print("\r  录制开始!      ")
         logger.info("Start countdown finished (%.1fs)", self.start_delay_s)
+
+    def start_end_buffer(self) -> None:
+        """记录结束缓冲的起始时间戳。
+
+        收到 'end' 信号时调用。之后通过 is_end_buffer_done() 判断
+        缓冲是否结束。end_delay_s=0 时立即标记为完成。
+        """
+        self._end_buffer_start = time.perf_counter()
+        logger.info("End buffer started (%.1fs)", self.end_delay_s)
+
+    def is_end_buffer_done(self) -> bool:
+        """判断结束缓冲是否已超时。
+
+        start_end_buffer() 未调用时返回 False（尚未收到结束信号）。
+
+        Returns:
+            True — 缓冲已结束（或从未收到 end 信号）
+            False — 仍在缓冲中
+        """
+        if self._end_buffer_start is None:
+            return False
+        elapsed = time.perf_counter() - self._end_buffer_start
+        return elapsed >= self.end_delay_s
+
+    def reset_end_buffer(self) -> None:
+        """重置结束缓冲状态（新 episode 前调用）。"""
+        self._end_buffer_start = None
 
     def ask_confirm(self) -> bool:
         """终端提示保留/丢弃本段录制。
