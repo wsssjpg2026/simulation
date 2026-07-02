@@ -89,7 +89,7 @@ class EventTrigger(ABC):
             time.sleep(frac)
 
         print("\r  录制开始!      ")
-        logger.info("Start countdown finished (%.1fs)", self.start_delay_s)
+        logger.info("Recording started (countdown %.1fs)", self.start_delay_s)
 
     def start_end_buffer(self) -> None:
         """记录结束缓冲的起始时间戳。
@@ -106,8 +106,8 @@ class EventTrigger(ABC):
         start_end_buffer() 未调用时返回 False（尚未收到结束信号）。
 
         Returns:
-            True — 缓冲已结束（或从未收到 end 信号）
-            False — 仍在缓冲中
+            True — 缓冲已超时，应停止录制
+            False — 尚未收到 end 信号，或仍在缓冲中
         """
         if self._end_buffer_start is None:
             return False

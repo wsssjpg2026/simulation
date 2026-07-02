@@ -562,3 +562,33 @@ class TestSimRecordWithEventTrigger:
                 )
 
             assert dataset.meta.total_episodes == 1
+
+    def test_rerecord_during_recording(self, pipeline):
+        """录制中 'start'(左箭头) → 丢弃当前 episode 并重录。"""
+        robot, teleop = pipeline
+
+        # episode 0: start → 3帧 → start(重录) → start → 3帧 → end → stop
+        events = (
+            ["start"] + [None] * 3 + ["start"]   # ep0 rerecord
+            + ["start"] + [None] * 3 + ["end"]   # ep0 retry → success
+            + ["stop"]                            # no ep1
+        )
+        trigger = MockEventTrigger(events)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = os.path.join(tmpdir, "dataset")
+            features = build_features_dict(
+                robot.observation_features, robot.action_features
+            )
+            dataset = LeRobotDataset.create(
+                repo_id="test/rerecord",
+                fps=30, features=features, root=root, use_videos=False,
+            )
+
+            sim_record(
+                robot, teleop, dataset=dataset, fps=30,
+                n_episodes=3, event_trigger=trigger,
+            )
+
+            # rerecord 的 episode 被 clear，最终只保存了 1 个 episode
+            assert dataset.meta.total_episodes == 1

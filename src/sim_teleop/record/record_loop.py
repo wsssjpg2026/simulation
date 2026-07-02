@@ -114,39 +114,50 @@ def sim_record(
         event_trigger.connect()
 
     try:
-        for episode_idx in range(n_episodes):
-            if event_trigger is not None:
-                if not _wait_for_start(event_trigger, episode_idx):
-                    return
-                event_trigger.run_start_countdown()
+        episode_idx = 0
+        needs_reset = False
 
-            if episode_idx > 0:
+        while episode_idx < n_episodes:
+            if needs_reset:
                 if hasattr(robot, "reset"):
                     robot.reset()
                 if hasattr(teleop, "reset_reference"):
                     teleop.reset_reference()
                 logger.info("Episode %d reset complete", episode_idx)
+                needs_reset = False
+
+            if event_trigger is not None:
+                if not _wait_for_start(event_trigger, episode_idx):
+                    return
+                event_trigger.run_start_countdown()
 
             logger.info("Episode %d/%d started", episode_idx + 1, n_episodes)
 
             if event_trigger is not None:
-                stop_all = _record_episode_events(
+                result = _record_episode_events(
                     robot, teleop, dataset, obs_keys, act_keys,
                     frame_dt, single_task, episode_idx, event_trigger,
                 )
             else:
-                stop_all = False
+                result = "end"
                 _record_episode_fixed(
                     robot, teleop, dataset, obs_keys, act_keys,
                     frame_dt, n_frames, single_task, episode_idx,
                 )
 
-            if event_trigger is not None and stop_all:
+            if result == "stop":
                 if dataset is not None:
                     dataset.save_episode()
                     logger.info("Episode %d saved (stop)", episode_idx + 1)
                 logger.info("Recording stopped by user")
                 return
+
+            if result == "rerecord":
+                if dataset is not None:
+                    dataset.clear_episode_buffer()
+                    logger.info("Episode %d discarded (rerecord)", episode_idx + 1)
+                needs_reset = True
+                continue
 
             if dataset is not None:
                 if event_trigger is not None and not event_trigger.ask_confirm():
@@ -155,6 +166,9 @@ def sim_record(
                 else:
                     dataset.save_episode()
                     logger.info("Episode %d saved", episode_idx + 1)
+
+            needs_reset = True
+            episode_idx += 1
     finally:
         if event_trigger is not None:
             event_trigger.disconnect()
@@ -241,12 +255,18 @@ def _record_episode_events(
     single_task: str,
     episode_idx: int,
     trigger: EventTrigger,
-) -> bool:
-    """事件驱动录制。返回 True 如果收到 'stop'（停止全部录制）。
+) -> str:
+    """事件驱动录制。
+
+    Returns:
+        'stop' — 停止全部录制
+        'end' — episode 正常结束
+        'rerecord' — 用户请求重录（丢弃当前 episode）
 
     录制循环中每帧 poll() 一次：
-    - 'stop' → 立即返回 True
-    - 'end' → trigger.start_end_buffer()，继续录制 end_delay_s 秒后返回 False
+    - 'stop' → 立即返回 'stop'
+    - 'start' → 立即返回 'rerecord'（录制中按左箭头 = 丢弃重录）
+    - 'end' → trigger.start_end_buffer()，继续录制 end_delay_s 秒后返回 'end'
     - None → 继续录制
 
     end_delay_s=0 时收到 'end' 后不再录制额外帧。
@@ -260,7 +280,10 @@ def _record_episode_events(
 
         event = trigger.poll()
         if event == "stop":
-            return True
+            return "stop"
+        if event == "start":
+            logger.info("Rerecord requested (episode %d)", episode_idx + 1)
+            return "rerecord"
         if event == "end" and not end_received:
             trigger.start_end_buffer()
             end_received = True
@@ -271,7 +294,7 @@ def _record_episode_events(
                 "Episode %d ended after buffer (%d frames)",
                 episode_idx + 1, frame_idx,
             )
-            return False
+            return "end"
 
         _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
 
