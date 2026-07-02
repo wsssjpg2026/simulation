@@ -1,1 +1,1 @@
-"""Safety monitoring (joint limits, collision penetration, config)."""
+"""安全约束（关节超限检测、穿透检测、配置）。"""

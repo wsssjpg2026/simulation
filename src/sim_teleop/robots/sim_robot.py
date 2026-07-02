@@ -170,6 +170,7 @@ class SimRobot:
             joint_limit_monitor=self._joint_limit_monitor,
             safety_check_interval=self._safety_config.safety_check_interval,
             debug_log_interval=self._safety_config.debug_log_interval,
+            debug_qpos_adr=np.array(self._qpos_adr, dtype=int),
         )
         self._initial_full_qpos = self._model.qpos0.copy()
         self._sim_thread.start()
@@ -249,7 +250,7 @@ class SimRobot:
         return SafetyConfig()
 
     def _init_safety_monitors(self) -> None:
-        """Create safety monitors during connect()."""
+        """在 connect() 中创建安全监控器（关节限位 + 碰撞穿透）。"""
         if self._safety_config.joint_limits_enabled:
             self._joint_limit_monitor = JointLimitMonitor(
                 self._model,

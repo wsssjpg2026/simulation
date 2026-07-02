@@ -138,6 +138,7 @@ def sim_record(
                 result = _record_episode_events(
                     robot, teleop, dataset, obs_keys, act_keys,
                     frame_dt, single_task, episode_idx, event_trigger,
+                    health_check_interval=health_check_interval,
                 )
             else:
                 result = "end"
@@ -286,6 +287,7 @@ def _record_episode_events(
     single_task: str,
     episode_idx: int,
     trigger: EventTrigger,
+    health_check_interval: int = 60,
 ) -> str:
     """事件驱动录制。
 
@@ -330,7 +332,7 @@ def _record_episode_events(
         _record_frame(robot, teleop, dataset, obs_keys, act_keys, single_task)
 
         frame_idx += 1
-        if frame_idx % 60 == 0:
+        if frame_idx % health_check_interval == 0:
             _check_pose_health(teleop)
         if frame_idx % 30 == 0:
             elapsed = time.perf_counter() - loop_start

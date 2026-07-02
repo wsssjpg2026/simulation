@@ -87,6 +87,25 @@ class TestSimThreadJointLimitIntegration:
         ]
         assert len(joint_warnings) == 0
 
+    def test_debug_qpos_without_monitor(self, model, caplog):
+        """无 joint_limit_monitor 时，debug_qpos_adr 仍应输出 DEBUG 日志。"""
+        qpos_adr = np.array([0, 1, 2, 3, 4, 5], dtype=int)
+        sim = SimThread(
+            model,
+            debug_log_interval=1,
+            debug_qpos_adr=qpos_adr,
+        )
+        with caplog.at_level("DEBUG"):
+            sim.start()
+            time.sleep(0.05)
+            sim.stop()
+
+        qpos_debugs = [
+            r for r in caplog.records
+            if r.levelname == "DEBUG" and "Sim qpos" in r.message
+        ]
+        assert len(qpos_debugs) > 0, "DEBUG qpos not logged without monitor"
+
 
 class TestSimThreadCollisionIntegration:
     """SimThread 每隔 N 步检查碰撞穿透。"""
@@ -125,19 +144,27 @@ class TestSimRobotSafetyIntegration:
         assert robot._sim_thread._collision_monitor is robot._collision_monitor
 
     def test_send_action_checks_joint_limits(self, robot, caplog):
-        """send_action 的 IK 输出预检应检测超限。"""
+        """send_action 的 IK 输出预检应检测超限并记录 WARNING。"""
+        # 关闭默认 qpos_adr 来强制 T_zero，然后用极端 delta 驱动 IK 超限
+        robot.reset_reference()
+
+        # 连续用极端 delta 驱动，直到 IK 输出至少一个超限关节
         action = {
-            "delta_pos": np.array([5.0, 0.0, 0.0]),
+            "delta_pos": np.array([10.0, 0.0, 0.0]),
             "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]),
             "gripper": 0.5,
         }
         with caplog.at_level("WARNING"):
-            robot.send_action(action)
+            for _ in range(5):
+                robot.send_action(action)
 
-        # 大 delta 可能导致 IK 输出超限（取决于 solver 行为）
-        # 验证的是检测逻辑被调用，不一定每次都触发 violation
-        # 如果没有 violation，说明 IK 在限位内——也 OK
-        # 重点是检测逻辑没有崩溃
+        joint_warnings = [
+            r for r in caplog.records
+            if r.levelname == "WARNING" and "Joint limit" in r.message
+        ]
+        assert len(joint_warnings) > 0, (
+            "send_action with extreme delta should trigger joint limit WARNING"
+        )
 
     def test_safety_disabled_no_monitors(self):
         """safety_config 全部禁用时，不应创建监控器。"""

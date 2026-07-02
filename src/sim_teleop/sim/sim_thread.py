@@ -76,6 +76,7 @@ class SimThread:
         joint_limit_monitor: JointLimitMonitor | None = None,
         safety_check_interval: int = 50,
         debug_log_interval: int = 100,
+        debug_qpos_adr: np.ndarray | None = None,
     ):
         self._model = model
         self._data = mujoco.MjData(model)
@@ -86,6 +87,8 @@ class SimThread:
         self._joint_limit_monitor = joint_limit_monitor
         self._safety_check_interval = max(1, safety_check_interval)
         self._debug_log_interval = max(1, debug_log_interval)
+        # DEBUG qpos 日志用的地址索引（独立于 joint_limit_monitor）
+        self._debug_qpos_adr = debug_qpos_adr
 
         self._lock = threading.Lock()
         self._target_qpos = model.qpos0.copy()
@@ -225,16 +228,16 @@ class SimThread:
                         ctrl_qpos = self._data.qpos[self._joint_limit_monitor.qpos_adr]
                         joint_violations = self._joint_limit_monitor.check(ctrl_qpos)
 
-                # DEBUG 关节角度（独立采样频率）
-                if (
-                    self._joint_limit_monitor is not None
-                    and self._step_count % self._debug_log_interval == 0
-                ):
-                    ctrl_qpos = self._data.qpos[self._joint_limit_monitor.qpos_adr]
+                # DEBUG 关节角度（独立采样频率，不依赖 safety monitor 开关）
+                debug_adr = self._debug_qpos_adr
+                if debug_adr is None and self._joint_limit_monitor is not None:
+                    debug_adr = self._joint_limit_monitor.qpos_adr
+                if debug_adr is not None and self._step_count % self._debug_log_interval == 0:
+                    debug_qpos = self._data.qpos[debug_adr]
                     logger.debug(
                         "Sim qpos (step %d): %s",
                         self._step_count,
-                        np.array2string(ctrl_qpos, precision=4),
+                        np.array2string(debug_qpos, precision=4),
                     )
 
                 self._step_count += 1
