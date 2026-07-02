@@ -615,3 +615,25 @@ class TestSimRecordWithEventTrigger:
                 robot, teleop, dataset=dataset, fps=30,
                 n_episodes=1, event_trigger=trigger,
             )
+
+    def test_zero_frame_end_does_not_crash(self, pipeline):
+        """start → end（零帧，end_delay_s=0）不崩溃。"""
+        robot, teleop = pipeline
+
+        events = ["start", "end"]
+        trigger = MockEventTrigger(events, end_delay_s=0.0)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = os.path.join(tmpdir, "dataset")
+            features = build_features_dict(
+                robot.observation_features, robot.action_features
+            )
+            dataset = LeRobotDataset.create(
+                repo_id="test/zero_frame_end",
+                fps=30, features=features, root=root, use_videos=False,
+            )
+
+            sim_record(
+                robot, teleop, dataset=dataset, fps=30,
+                n_episodes=1, event_trigger=trigger,
+            )

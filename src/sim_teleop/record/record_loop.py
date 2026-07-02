@@ -146,15 +146,7 @@ def sim_record(
                 )
 
             if result == "stop":
-                if dataset is not None:
-                    try:
-                        dataset.save_episode()
-                        logger.info("Episode %d saved (stop)", episode_idx + 1)
-                    except Exception:
-                        logger.warning(
-                            "Episode %d has no frames, skipping save (stop)",
-                            episode_idx + 1,
-                        )
+                _safe_save_episode(dataset, episode_idx, "(stop)")
                 logger.info("Recording stopped by user")
                 return
 
@@ -170,8 +162,7 @@ def sim_record(
                     dataset.clear_episode_buffer()
                     logger.info("Episode %d discarded", episode_idx + 1)
                 else:
-                    dataset.save_episode()
-                    logger.info("Episode %d saved", episode_idx + 1)
+                    _safe_save_episode(dataset, episode_idx, "")
 
             needs_reset = True
             episode_idx += 1
@@ -180,6 +171,23 @@ def sim_record(
             event_trigger.disconnect()
 
     logger.info("sim_record completed: %d episode(s)", n_episodes)
+
+
+def _safe_save_episode(
+    dataset: Any | None, episode_idx: int, suffix: str = ""
+) -> None:
+    """安全保存 episode，空 buffer 时跳过而非崩溃。"""
+    if dataset is None:
+        return
+    try:
+        dataset.save_episode()
+        logger.info("Episode %d saved%s", episode_idx + 1, suffix)
+    except Exception:
+        logger.warning(
+            "Episode %d has no frames, skipping save%s",
+            episode_idx + 1,
+            suffix,
+        )
 
 
 def _wait_for_start(trigger: EventTrigger, episode_idx: int) -> bool:
