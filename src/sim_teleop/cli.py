@@ -16,6 +16,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import mujoco
+
 from sim_teleop.logging_config import setup_logging
 from sim_teleop.record.record_loop import sim_record
 
@@ -201,15 +203,22 @@ def _teleop_loop(
 class _ViewerContext:
     """MuJoCo 被动 viewer 管理器。
 
-    launch_passive 创建非阻塞 viewer 窗口；后台线程按 30fps 调用 sync()
-    刷新渲染。无显示环境（headless）时降级为无 viewer。
+    **关键线程安全设计**：viewer 使用独立的 ``MjData``（``_viewer_data``），
+    而非 SimThread 正在步进的 ``_data``。否则 ``viewer.sync()`` 内部的
+    ``mj_copyDataVisual`` 会因物理线程占用 mjData 栈而报错
+    ("attempting to copy mjData while stack is in use")。
+
+    同步流程：snapshot → 复制 qpos/qvel → mj_forward(viewer_data) → sync()。
     """
 
     def __init__(self, robot, show_viewer: bool):
-        self._viewer = None
-        self._sync_thread = None
         self._robot = robot
         self._show_viewer = show_viewer
+        self._viewer = None
+        self._sync_thread = None
+        sim_thread = robot._sim_thread
+        self._model = sim_thread.model
+        self._viewer_data = mujoco.MjData(self._model)
 
     def __enter__(self):
         if not self._show_viewer:
@@ -217,25 +226,40 @@ class _ViewerContext:
         try:
             import mujoco.viewer
 
-            sim_thread = self._robot._sim_thread
             self._viewer = mujoco.viewer.launch_passive(
-                sim_thread.model, sim_thread.data
+                self._model, self._viewer_data
             )
             import threading
             import time
 
-            def _sync():
+            def _sync_loop():
                 while self._viewer is not None and self._viewer.is_running():
-                    self._viewer.sync()
+                    self._sync_once()
                     time.sleep(1.0 / 30)
 
-            self._sync_thread = threading.Thread(target=_sync, daemon=True)
+            self._sync_thread = threading.Thread(target=_sync_loop, daemon=True)
             self._sync_thread.start()
             logger.info("MuJoCo viewer launched")
         except Exception as e:
             logger.warning("Viewer launch failed (headless?): %s", e)
             self._viewer = None
         return self
+
+    def _sync_once(self) -> None:
+        """从 SimThread 快照同步到 viewer_data，刷新渲染。
+
+        1. get_snapshot() 返回锁内冻结的 qpos/qvel 副本（安全）
+        2. 复制到 _viewer_data（独立 MjData，不被物理线程触碰）
+        3. mj_forward 重算 body/site 位置供渲染
+        4. viewer.sync() 在干净的 _viewer_data 上渲染
+        """
+        sim_thread = self._robot._sim_thread
+        snap = sim_thread.get_snapshot()
+        self._viewer_data.qpos[:] = snap.qpos
+        self._viewer_data.qvel[:] = snap.qvel
+        mujoco.mj_forward(self._model, self._viewer_data)
+        if self._viewer is not None:
+            self._viewer.sync()
 
     def __exit__(self, *args):
         if self._viewer is not None:
