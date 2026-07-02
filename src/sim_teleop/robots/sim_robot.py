@@ -576,9 +576,9 @@ class SimRobot:
         for i in range(n_steps):
             alpha = (i + 1) / n_steps
             full_target = self._model.qpos0.copy()
-            for _, current, home in arm_data:
+            for channel, current, home in arm_data:
                 interp = current + (home - current) * alpha
-                for adr, val in zip(self._qpos_adr, interp):
+                for adr, val in zip(channel.qpos_adr, interp):
                     full_target[adr] = val
             self._sim_thread.set_target_qpos(full_target)
             time.sleep(dt)

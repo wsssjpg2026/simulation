@@ -89,9 +89,11 @@ class PikaSenseTeleoperator:
         logger.debug("T_begin locked at pos=%s", pos)
 
     def get_action(self) -> dict:
-        """计算并返回增量 ΔT + gripper。
+        """计算并返回世界坐标系增量 + gripper。
 
-        第一次调用时自动锁定 T_begin（如果未通过 reset_reference 锁定）。
+        delta_pos 为世界坐标系下的位移（T_end_pos - T_begin_pos），
+        使 SimRobot 能直接在世界坐标系中映射：手向前→臂向前。
+        第一次调用时自动锁定 T_begin。
         """
         if self._T_begin is None:
             self.reset_reference()
@@ -99,12 +101,12 @@ class PikaSenseTeleoperator:
         pos, rot = self._pose_source.get_latest_pose()
         T_end = quat_to_matrix(pos, rot)
 
-        dT = compute_delta(self._T_begin, T_end)
+        # 世界坐标系位移（直观方向映射）
+        delta_pos = T_end[:3, 3] - self._T_begin[:3, 3]
 
-        delta_pos = dT[:3, 3]
-        delta_mat = dT[:3, :3]
+        dT = compute_delta(self._T_begin, T_end)
         delta_quat = np.zeros(4)
-        mujoco.mju_mat2Quat(delta_quat, delta_mat.flatten())
+        mujoco.mju_mat2Quat(delta_quat, dT[:3, :3].flatten())
 
         gripper = self._pose_source.get_latest_gripper()
 
