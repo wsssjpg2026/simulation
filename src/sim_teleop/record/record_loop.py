@@ -9,8 +9,8 @@
 避免命名空间冲突（observation 记录动作前的状态，action 记录 IK 目标角度）。
 
 可选传入 EventTrigger（Issue 007）时，episode 生命周期由事件驱动：
-- 等待 'start' 信号 → 倒计时 → 录制
-- 'end' 信号后继续录制 end_delay_s 秒 → 停止
+- 等待 'start' 信号 -> 倒计时 -> 录制
+- 'end' 信号后继续录制 end_delay_s 秒 -> 停止
 - 录制结束后 confirm 提示保留/丢弃
 """
 
@@ -80,10 +80,10 @@ def sim_record(
     """自定义录制循环。
 
     每帧：
-    1. teleop.step() → 推进输入设备（Mock 中推进帧，ROS 中 no-op）
-    2. robot.get_observation() → 关节状态（observation）
-    3. teleop.get_action() → ΔT（笛卡尔增量）
-    4. robot.send_action(ΔT) → 关节角度（action，写入 dataset）
+    1. teleop.step() -> 推进输入设备（Mock 中推进帧，ROS 中 no-op）
+    2. robot.get_observation() -> 关节状态（observation）
+    3. teleop.get_action() -> ΔT（笛卡尔增量）
+    4. robot.send_action(ΔT) -> 关节角度（action，写入 dataset）
     5. dataset.add_frame({"observation.state": ..., "action": ..., "task": ...})
 
     observation 记录的是动作前的当前状态，action 记录的是 IK 目标角度。
@@ -270,7 +270,8 @@ def _record_episode_fixed(
             time.sleep(sleep_time)
 
         if (frame_idx + 1) % 30 == 0:
-            actual_fps = 1.0 / max(elapsed, 1e-6)
+            total_dt = time.perf_counter() - loop_start
+            actual_fps = 1.0 / max(total_dt, 1e-6)
             logger.info(
                 "Episode %d: frame %d/%d (%.1f Hz)",
                 episode_idx, frame_idx + 1, n_frames, actual_fps,
@@ -297,10 +298,10 @@ def _record_episode_events(
         'rerecord' — 用户请求重录（丢弃当前 episode）
 
     录制循环中每帧 poll() 一次：
-    - 'stop' → 立即返回 'stop'
-    - 'start' → 立即返回 'rerecord'（录制中按左箭头 = 丢弃重录）
-    - 'end' → trigger.start_end_buffer()，继续录制 end_delay_s 秒后返回 'end'
-    - None → 继续录制
+    - 'stop' -> 立即返回 'stop'
+    - 'start' -> 立即返回 'rerecord'（录制中按左箭头 = 丢弃重录）
+    - 'end' -> trigger.start_end_buffer()，继续录制 end_delay_s 秒后返回 'end'
+    - None -> 继续录制
 
     end_delay_s=0 时收到 'end' 后不再录制额外帧。
     """
@@ -335,8 +336,8 @@ def _record_episode_events(
         if frame_idx % health_check_interval == 0:
             _check_pose_health(teleop)
         if frame_idx % 30 == 0:
-            elapsed = time.perf_counter() - loop_start
-            actual_fps = 1.0 / max(elapsed, 1e-6)
+            total_dt = time.perf_counter() - loop_start
+            actual_fps = 1.0 / max(total_dt, 1e-6)
             logger.info(
                 "Episode %d: frame %d (%.1f Hz)",
                 episode_idx + 1, frame_idx, actual_fps,

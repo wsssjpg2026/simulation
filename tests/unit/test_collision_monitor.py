@@ -87,11 +87,12 @@ class TestThreshold:
 
     def test_custom_threshold(self, penetration_model_data):
         model, data = penetration_model_data
-        # 用 0.2m 阈值——重叠约 0.15m，不应触发
+        # 阈值 0.2m 大于实际穿透深度 ~0.15m，不应触发
         monitor = CollisionMonitor(model, warning_threshold=0.2)
         violations = monitor.check(data)
-        for v in violations:
-            assert v.depth >= 0.2
+        assert len(violations) == 0, (
+            f"threshold=0.2m should filter all violations, got {len(violations)}"
+        )
 
 
 class TestNoContacts:
@@ -110,3 +111,17 @@ class TestViolationDataclass:
         assert v.geom1_name == "box_a"
         assert v.geom2_name == "box_b"
         assert v.depth == 0.005
+
+
+class TestNegativeThreshold:
+    def test_negative_threshold_raises(self, penetration_model_data):
+        model, _ = penetration_model_data
+        with pytest.raises(ValueError, match="non-negative"):
+            CollisionMonitor(model, warning_threshold=-0.001)
+
+    def test_zero_threshold_is_valid(self, penetration_model_data):
+        model, data = penetration_model_data
+        monitor = CollisionMonitor(model, warning_threshold=0.0)
+        # 0.0 is valid — any penetration (dist < 0) triggers
+        violations = monitor.check(data)
+        assert len(violations) > 0

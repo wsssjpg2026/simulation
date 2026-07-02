@@ -45,6 +45,10 @@ class CollisionMonitor:
         model: mujoco.MjModel,
         warning_threshold: float = 0.001,
     ):
+        if warning_threshold < 0:
+            raise ValueError(
+                f"warning_threshold must be non-negative, got {warning_threshold}"
+            )
         self._model = model
         self._warning_threshold = warning_threshold
         logger.debug(

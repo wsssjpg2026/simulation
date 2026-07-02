@@ -45,7 +45,9 @@ def get_available_topics(timeout_s: float = 1.0) -> set[str]:
         master = rosgraph.Master("/topic_checker")
         topics = master.getPublishedTopics("/")
         return {name for name, _ in topics}
-    except (ImportError, ConnectionError, OSError):
+    except (ImportError, OSError):
+        # OSError covers socket errors (ConnectionRefusedError, etc.)
+        # ROS master unreachable or rosgraph not installed
         return set()
 
 
