@@ -48,21 +48,6 @@ def get_available_topics() -> set[str]:
         return set()
 
 
-def topics_available(required: list[str], available: set[str] | None = None) -> bool:
-    """检查一组必需的 topic 是否全部存在。
-
-    Args:
-        required: 需要的 topic 名称列表
-        available: 已知的 topic 集合；None 时实时查询 ROS master
-
-    Returns:
-        全部存在返回 True
-    """
-    if available is None:
-        available = get_available_topics()
-    return all(t in available for t in required)
-
-
 def missing_topics(required: list[str], available: set[str] | None = None) -> list[str]:
     """返回缺失的 topic 列表。"""
     if available is None:

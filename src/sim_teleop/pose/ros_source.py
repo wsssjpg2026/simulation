@@ -228,13 +228,13 @@ class ROSPoseSource(PoseSource):
     # ── 频率监控（Issue 008）─────────────────────────────────────
 
     def _record_pose_timestamp(self, ts: float | None = None) -> None:
-        """记录 pose 消息到达时间戳（回调中调用）。"""
+        """记录 pose 消息到达时间戳（测试注入用；生产回调直接 append）。"""
         t = ts if ts is not None else time.monotonic()
         with self._lock:
             self._pose_timestamps.append(t)
 
     def _record_gripper_timestamp(self, ts: float | None = None) -> None:
-        """记录 gripper 消息到达时间戳（回调中调用）。"""
+        """记录 gripper 消息到达时间戳（测试注入用；生产回调直接 append）。"""
         t = ts if ts is not None else time.monotonic()
         with self._lock:
             self._gripper_timestamps.append(t)

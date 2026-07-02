@@ -56,6 +56,8 @@ class SimRobot:
                       SceneBuilder 构建（含双臂合并、TCP site、actuator 注入）。
         camera_configs: 相机配置列表。提供时 SimRobot 渲染相机并返回图像；
                        None 时从 scene_config 的 cameras 段自动提取。
+        safety_config: 安全监控配置（SafetyConfig 实例或 dict）。
+                      None 时从 scene_config 的 robot.safety 段解析，再退回默认。
     """
 
     name = "sim_robot"
@@ -237,13 +239,23 @@ class SimRobot:
     def _resolve_safety_config(
         self, safety_config: SafetyConfig | dict | None
     ) -> SafetyConfig:
-        """解析安全配置：显式参数 > scene_config 的 robot.safety > 默认。"""
+        """解析安全配置：显式参数 > scene_config 的 robot.safety > 默认。
+
+        当 scene_config 是 YAML 文件路径时，读取文件内容提取 safety 段。
+        """
         if isinstance(safety_config, SafetyConfig):
             return safety_config
         if isinstance(safety_config, dict):
             return SafetyConfig.from_dict(safety_config)
-        if self._scene_config is not None and isinstance(self._scene_config, dict):
-            robot_cfg = self._scene_config.get("robot", {})
+
+        scene_dict = self._scene_config
+        if scene_dict is not None and not isinstance(scene_dict, dict):
+            import yaml
+            with open(scene_dict) as f:
+                scene_dict = yaml.safe_load(f)
+
+        if scene_dict is not None:
+            robot_cfg = scene_dict.get("robot", {})
             safety_dict = robot_cfg.get("safety")
             if safety_dict is not None:
                 return SafetyConfig.from_dict(safety_dict)

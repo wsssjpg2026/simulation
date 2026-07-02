@@ -65,6 +65,11 @@ class SimThread:
         model: MuJoCo MjModel
         sim_freq: 仿真步进频率（Hz）
         renderer: 可选的 CameraRenderer，提供同步渲染
+        collision_monitor: 可选的穿透检测器，sim 线程定期调用
+        joint_limit_monitor: 可选的关节超限检测器，sim 线程定期调用
+        safety_check_interval: 安全检测间隔（步数，默认 50）
+        debug_log_interval: DEBUG 关节角度日志间隔（步数，默认 100）
+        debug_qpos_adr: DEBUG 日志用的 qpos 地址索引（独立于 safety monitor）
     """
 
     def __init__(

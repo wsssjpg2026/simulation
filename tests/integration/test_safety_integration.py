@@ -237,3 +237,28 @@ class TestSimRobotSafetyIntegration:
         ]
         assert len(ik_debugs) >= 1
         assert "target_quat" in ik_debugs[0].message
+
+    def test_safety_config_from_yaml_path(self, tmp_path):
+        """YAML 文件路径形式的 scene_config 也应解析 safety 段。"""
+        import yaml
+
+        yaml_content = {
+            "robot": {
+                "mjcf_path": TEST_ARM_XML,
+                "mode": "single",
+                "arms": {"single": {"ee_body": "hand"}},
+                "safety": {
+                    "joint_limits": {"enabled": False},
+                    "collision_monitor": {"enabled": False},
+                },
+            },
+            "scene": {},
+        }
+        yaml_file = tmp_path / "test_scene.yaml"
+        yaml_file.write_text(yaml.dump(yaml_content))
+
+        robot = SimRobot(scene_config=str(yaml_file))
+        robot.connect()
+        assert robot._joint_limit_monitor is None
+        assert robot._collision_monitor is None
+        robot.disconnect()
