@@ -176,18 +176,22 @@ def sim_record(
 def _safe_save_episode(
     dataset: Any | None, episode_idx: int, suffix: str = ""
 ) -> None:
-    """安全保存 episode，空 buffer 时跳过而非崩溃。"""
+    """安全保存 episode，空 buffer 时跳过而非崩溃。
+
+    通过检查 episode_buffer["size"] > 0 预判是否有帧，
+    避免裸 except 吞没磁盘满/权限等真实 I/O 错误。
+    """
     if dataset is None:
         return
-    try:
-        dataset.save_episode()
-        logger.info("Episode %d saved%s", episode_idx + 1, suffix)
-    except Exception:
+    if dataset.episode_buffer.get("size", 0) == 0:
         logger.warning(
             "Episode %d has no frames, skipping save%s",
             episode_idx + 1,
             suffix,
         )
+        return
+    dataset.save_episode()
+    logger.info("Episode %d saved%s", episode_idx + 1, suffix)
 
 
 def _wait_for_start(trigger: EventTrigger, episode_idx: int) -> bool:

@@ -610,11 +610,11 @@ class TestSimRecordWithEventTrigger:
                 fps=30, features=features, root=root, use_videos=False,
             )
 
-            # 不应抛出异常
             sim_record(
                 robot, teleop, dataset=dataset, fps=30,
                 n_episodes=1, event_trigger=trigger,
             )
+            assert dataset.meta.total_episodes == 0
 
     def test_zero_frame_end_does_not_crash(self, pipeline):
         """start → end（零帧，end_delay_s=0）不崩溃。"""
@@ -637,3 +637,4 @@ class TestSimRecordWithEventTrigger:
                 robot, teleop, dataset=dataset, fps=30,
                 n_episodes=1, event_trigger=trigger,
             )
+            assert dataset.meta.total_episodes == 0
