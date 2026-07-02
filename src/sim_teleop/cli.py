@@ -110,12 +110,14 @@ def teleoperate(opts: LoggingOptions | None = None, cfg: RecordConfig | None = N
 
     Args:
         opts: 日志选项
-        cfg: 录制配置；None 时从 sys.argv 解析，record_dataset 强制为 False
+        cfg: 录制配置；None 时从 sys.argv 解析，record_dataset 和
+             use_keyboard 强制为 False（纯遥操无需键盘 episode 控制）
     """
     opts = opts or LoggingOptions()
     if cfg is None:
         cfg = _parse_record_config(sys.argv[1:])
     cfg.record_dataset = False
+    cfg.use_keyboard = False
     _init_logging(opts)
     _run_pipeline(cfg)
 
