@@ -28,6 +28,7 @@ class SafetyConfig:
     collision_enabled: bool = True
     penetration_warning_threshold: float = 0.001
     safety_check_interval: int = 50
+    debug_log_interval: int = 100
     ik_log_interval: int = 30
 
     @classmethod
@@ -62,5 +63,6 @@ class SafetyConfig:
                 col.get("penetration_warning_threshold", 0.001)
             ),
             safety_check_interval=int(d.get("safety_check_interval", 50)),
+            debug_log_interval=int(d.get("debug_log_interval", 100)),
             ik_log_interval=int(d.get("ik_log_interval", 30)),
         )

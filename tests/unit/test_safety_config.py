@@ -76,14 +76,17 @@ class TestIntervals:
     def test_custom_intervals(self):
         cfg = SafetyConfig.from_dict({
             "safety_check_interval": 100,
+            "debug_log_interval": 200,
             "ik_log_interval": 10,
         })
         assert cfg.safety_check_interval == 100
+        assert cfg.debug_log_interval == 200
         assert cfg.ik_log_interval == 10
 
     def test_default_intervals(self):
         cfg = SafetyConfig.from_dict({})
         assert cfg.safety_check_interval == 50
+        assert cfg.debug_log_interval == 100
         assert cfg.ik_log_interval == 30
 
 

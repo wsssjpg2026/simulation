@@ -113,3 +113,16 @@ class TestNoExpectedFreq:
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
         freq_warnings = [w for w in warnings if "freq abnormal" in w.message]
         assert len(freq_warnings) == 0
+
+
+class TestCustomBufferSize:
+    def test_custom_buffer_size_limits_timestamps(self):
+        """自定义 freq_buffer_size 应限制时间戳缓冲区大小。"""
+        source = ROSPoseSource("left", freq_buffer_size=5)
+        for i in range(20):
+            source._record_pose_timestamp(float(i))
+        assert len(source._pose_timestamps) == 5
+
+    def test_default_buffer_size_is_100(self):
+        source = ROSPoseSource("left")
+        assert source._pose_timestamps.maxlen == 100

@@ -116,3 +116,23 @@ class TestViolationDataclass:
         assert v.value == 4.0
         assert v.limit == 3.14
         assert v.kind == "upper"
+
+
+class TestInvalidJointName:
+    def test_raises_on_invalid_joint_name(self, model):
+        with pytest.raises(ValueError, match="Joint 'nonexistent' not found"):
+            JointLimitMonitor(model, ["nonexistent"])
+
+    def test_raises_on_mixed_valid_invalid(self, model):
+        with pytest.raises(ValueError, match="Joint 'bad_joint' not found"):
+            JointLimitMonitor(model, ["joint1", "bad_joint"])
+
+
+class TestLengthMismatch:
+    def test_raises_on_shorter_qpos(self, monitor):
+        with pytest.raises(ValueError, match="length"):
+            monitor.check(np.array([0.0, 0.0]))
+
+    def test_raises_on_longer_qpos(self, monitor):
+        with pytest.raises(ValueError, match="length"):
+            monitor.check(np.zeros(10))

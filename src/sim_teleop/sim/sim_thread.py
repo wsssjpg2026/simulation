@@ -75,6 +75,7 @@ class SimThread:
         collision_monitor: CollisionMonitor | None = None,
         joint_limit_monitor: JointLimitMonitor | None = None,
         safety_check_interval: int = 50,
+        debug_log_interval: int = 100,
     ):
         self._model = model
         self._data = mujoco.MjData(model)
@@ -84,6 +85,7 @@ class SimThread:
         self._collision_monitor = collision_monitor
         self._joint_limit_monitor = joint_limit_monitor
         self._safety_check_interval = max(1, safety_check_interval)
+        self._debug_log_interval = max(1, debug_log_interval)
 
         self._lock = threading.Lock()
         self._target_qpos = model.qpos0.copy()
@@ -213,7 +215,7 @@ class SimThread:
                     self._frozen_qvel = self._data.qvel.copy()
                     self._frozen_step = self._step_count
 
-                # 安全检测 + DEBUG 日志（可配置频率）
+                # 安全检测（可配置频率）
                 if self._step_count % self._safety_check_interval == 0:
                     if self._collision_monitor is not None:
                         penetration_violations = self._collision_monitor.check(
@@ -222,11 +224,18 @@ class SimThread:
                     if self._joint_limit_monitor is not None:
                         ctrl_qpos = self._data.qpos[self._joint_limit_monitor.qpos_adr]
                         joint_violations = self._joint_limit_monitor.check(ctrl_qpos)
-                        logger.debug(
-                            "Sim qpos (step %d): %s",
-                            self._step_count,
-                            np.array2string(ctrl_qpos, precision=4),
-                        )
+
+                # DEBUG 关节角度（独立采样频率）
+                if (
+                    self._joint_limit_monitor is not None
+                    and self._step_count % self._debug_log_interval == 0
+                ):
+                    ctrl_qpos = self._data.qpos[self._joint_limit_monitor.qpos_adr]
+                    logger.debug(
+                        "Sim qpos (step %d): %s",
+                        self._step_count,
+                        np.array2string(ctrl_qpos, precision=4),
+                    )
 
                 self._step_count += 1
 

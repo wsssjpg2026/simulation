@@ -58,17 +58,16 @@ class JointLimitMonitor:
 
         qpos_adr: list[int] = []
         for name in joint_names:
+            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+            if jid < 0:
+                raise ValueError(f"Joint '{name}' not found in model")
+            qpos_adr.append(int(model.jnt_qposadr[jid]))
             if name in custom_limits and custom_limits[name] is not None:
                 self._limits[name] = custom_limits[name]
             else:
-                jid = mujoco.mj_name2id(
-                    model, mujoco.mjtObj.mjOBJ_JOINT, name
-                )
                 low = float(model.jnt_range[jid, 0])
                 high = float(model.jnt_range[jid, 1])
                 self._limits[name] = (low, high)
-            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
-            qpos_adr.append(int(model.jnt_qposadr[jid]))
 
         self._qpos_adr = np.array(qpos_adr, dtype=int)
 
@@ -96,7 +95,15 @@ class JointLimitMonitor:
 
         Returns:
             违规列表（空列表表示全部在限位内）
+
+        Raises:
+            ValueError: qpos_values 长度与 joint_names 不一致
         """
+        if len(qpos_values) != len(self._joint_names):
+            raise ValueError(
+                f"qpos_values length {len(qpos_values)} != "
+                f"joint_names length {len(self._joint_names)}"
+            )
         violations: list[JointLimitViolation] = []
         for name, value in zip(self._joint_names, qpos_values):
             low, high = self._limits[name]

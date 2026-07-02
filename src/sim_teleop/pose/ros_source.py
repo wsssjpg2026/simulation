@@ -63,6 +63,7 @@ class ROSPoseSource(PoseSource):
         freq_tolerance: float = 0.3,
         staleness_timeout_s: float = 1.0,
         require_gripper: bool = True,
+        freq_buffer_size: int = 100,
     ):
         if side not in _VALID_SIDES:
             raise ValueError(f"side must be 'left' or 'right', got '{side}'")
@@ -81,8 +82,8 @@ class ROSPoseSource(PoseSource):
         self._expected_gripper_freq = expected_gripper_freq
         self._freq_tolerance = freq_tolerance
         self._staleness_timeout_s = staleness_timeout_s
-        self._pose_timestamps: deque[float] = deque(maxlen=100)
-        self._gripper_timestamps: deque[float] = deque(maxlen=100)
+        self._pose_timestamps: deque[float] = deque(maxlen=freq_buffer_size)
+        self._gripper_timestamps: deque[float] = deque(maxlen=freq_buffer_size)
 
         self._position: np.ndarray | None = None
         self._rotation: np.ndarray | None = None  # [w, x, y, z]

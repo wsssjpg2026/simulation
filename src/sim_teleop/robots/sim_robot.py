@@ -169,6 +169,7 @@ class SimRobot:
             collision_monitor=self._collision_monitor,
             joint_limit_monitor=self._joint_limit_monitor,
             safety_check_interval=self._safety_config.safety_check_interval,
+            debug_log_interval=self._safety_config.debug_log_interval,
         )
         self._initial_full_qpos = self._model.qpos0.copy()
         self._sim_thread.start()
