@@ -67,6 +67,7 @@ class RecordConfig:
     task: str = "teleop"
     use_videos: bool = True
     use_keyboard: bool = True
+    show_viewer: bool = True
     start_delay_s: float = 3.0
     end_delay_s: float = 0.0
     confirm: bool = False
@@ -118,7 +119,7 @@ def teleoperate(opts: LoggingOptions | None = None, cfg: RecordConfig | None = N
 
 
 def _run_pipeline(cfg: RecordConfig) -> None:
-    """构建组件并运行 sim_record 管线。"""
+    """构建组件并运行遥操/录制管线。"""
     from sim_teleop.factory import build_dataset, build_robot, build_teleop, build_trigger
 
     if not cfg.scene_path:
@@ -128,10 +129,11 @@ def _run_pipeline(cfg: RecordConfig) -> None:
         )
 
     logger.info(
-        "Starting pipeline: scene=%s, pose_source=%s, dataset=%s",
+        "Starting pipeline: scene=%s, pose_source=%s, dataset=%s, viewer=%s",
         cfg.scene_path,
         cfg.pose_source_type,
         cfg.record_dataset,
+        cfg.show_viewer,
     )
 
     robot = build_robot(cfg.scene_path)
@@ -156,20 +158,96 @@ def _run_pipeline(cfg: RecordConfig) -> None:
             use_videos=cfg.use_videos,
         )
 
+    viewer_ctx = _ViewerContext(robot, cfg.show_viewer)
     try:
-        sim_record(
-            robot,
-            teleop,
-            dataset=dataset,
-            fps=cfg.fps,
-            n_frames=cfg.n_frames,
-            n_episodes=cfg.n_episodes,
-            single_task=cfg.task,
-            event_trigger=trigger,
-        )
+        with viewer_ctx:
+            if cfg.record_dataset or trigger is not None:
+                sim_record(
+                    robot,
+                    teleop,
+                    dataset=dataset,
+                    fps=cfg.fps,
+                    n_frames=cfg.n_frames,
+                    n_episodes=cfg.n_episodes,
+                    single_task=cfg.task,
+                    event_trigger=trigger,
+                )
+            else:
+                _teleop_loop(robot, teleop, viewer_ctx, cfg)
     finally:
         teleop.disconnect()
         robot.disconnect()
+
+
+def _teleop_loop(
+    robot, teleop, viewer_ctx: "_ViewerContext", cfg: RecordConfig
+) -> None:
+    """纯遥操循环（不录制数据集）。
+
+    按控制帧率循环 step → get_action → send_action，直到 viewer 窗口关闭。
+    """
+    import time
+
+    frame_dt = 1.0 / cfg.fps
+    logger.info("Teleop loop started (close viewer window to exit)")
+    while viewer_ctx.is_running():
+        teleop.step()
+        action = teleop.get_action()
+        robot.send_action(action)
+        time.sleep(frame_dt)
+    logger.info("Teleop loop ended (viewer closed)")
+
+
+class _ViewerContext:
+    """MuJoCo 被动 viewer 管理器。
+
+    launch_passive 创建非阻塞 viewer 窗口；后台线程按 30fps 调用 sync()
+    刷新渲染。无显示环境（headless）时降级为无 viewer。
+    """
+
+    def __init__(self, robot, show_viewer: bool):
+        self._viewer = None
+        self._sync_thread = None
+        self._robot = robot
+        self._show_viewer = show_viewer
+
+    def __enter__(self):
+        if not self._show_viewer:
+            return self
+        try:
+            import mujoco.viewer
+
+            sim_thread = self._robot._sim_thread
+            self._viewer = mujoco.viewer.launch_passive(
+                sim_thread.model, sim_thread.data
+            )
+            import threading
+            import time
+
+            def _sync():
+                while self._viewer is not None and self._viewer.is_running():
+                    self._viewer.sync()
+                    time.sleep(1.0 / 30)
+
+            self._sync_thread = threading.Thread(target=_sync, daemon=True)
+            self._sync_thread.start()
+            logger.info("MuJoCo viewer launched")
+        except Exception as e:
+            logger.warning("Viewer launch failed (headless?): %s", e)
+            self._viewer = None
+        return self
+
+    def __exit__(self, *args):
+        if self._viewer is not None:
+            self._viewer.close()
+            self._viewer = None
+        logger.info("Viewer closed")
+
+    def is_running(self) -> bool:
+        """viewer 是否仍在运行（无 viewer 时返回 True，由其他机制控制退出）。"""
+        if self._viewer is None:
+            return True
+        return self._viewer.is_running()
 
 
 def _parse_module_levels(pairs: list[str] | None) -> dict[str, str] | None:
@@ -235,6 +313,9 @@ def _parse_record_config(opts: list[str]) -> RecordConfig:
     parser.add_argument(
         "--no-keyboard", dest="use_keyboard", action="store_false", default=True
     )
+    parser.add_argument(
+        "--no-viewer", dest="show_viewer", action="store_false", default=True
+    )
     parser.add_argument("--start-delay", dest="start_delay_s", type=float, default=3.0)
     parser.add_argument("--end-delay", dest="end_delay_s", type=float, default=0.0)
     parser.add_argument(
@@ -252,6 +333,7 @@ def _parse_record_config(opts: list[str]) -> RecordConfig:
         task=ns.task,
         use_videos=ns.use_videos,
         use_keyboard=ns.use_keyboard,
+        show_viewer=ns.show_viewer,
         start_delay_s=ns.start_delay_s,
         end_delay_s=ns.end_delay_s,
         confirm=ns.confirm,
