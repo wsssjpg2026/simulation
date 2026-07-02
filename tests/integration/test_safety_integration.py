@@ -230,28 +230,22 @@ class TestSimRobotSafetyIntegration:
         assert robot._sim_thread._joint_limit_monitor is robot._joint_limit_monitor
         assert robot._sim_thread._collision_monitor is robot._collision_monitor
 
-    def test_send_action_checks_joint_limits(self, robot, caplog):
-        """send_action 的 IK 输出预检应检测超限并记录 WARNING。"""
-        # 关闭默认 qpos_adr 来强制 T_zero，然后用极端 delta 驱动 IK 超限
+    def test_send_action_clamps_joint_limits(self, robot, caplog):
+        """send_action 的关节限位钳制应防止 IK 输出超限。"""
         robot.reset_reference()
 
-        # 连续用极端 delta 驱动，直到 IK 输出至少一个超限关节
+        # 极端 delta — 以前会触发超限 WARNING，现在被钳制到限位内
         action = {
             "delta_pos": np.array([10.0, 0.0, 0.0]),
             "delta_quat": np.array([1.0, 0.0, 0.0, 0.0]),
             "gripper": 0.5,
         }
-        with caplog.at_level("WARNING"):
-            for _ in range(5):
-                robot.send_action(action)
+        result = robot.send_action(action)
 
-        joint_warnings = [
-            r for r in caplog.records
-            if r.levelname == "WARNING" and "Joint limit" in r.message
-        ]
-        assert len(joint_warnings) > 0, (
-            "send_action with extreme delta should trigger joint limit WARNING"
-        )
+        # 所有关节角度应在限位内（钳制生效）
+        for key, val in result.items():
+            assert np.isfinite(val)
+            assert abs(val) < 6.28, f"{key} exceeds ±2π: {val}"
 
     def test_safety_disabled_no_monitors(self):
         """safety_config 全部禁用时，不应创建监控器。"""

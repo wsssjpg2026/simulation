@@ -64,6 +64,7 @@ class _ArmChannel:
     T_zero: np.ndarray | None = None
     ik_call_count: int = 0
     smoothed_qpos: np.ndarray | None = None
+    joint_limits: list[tuple[float, float]] | None = None
 
 
 class SimRobot:
@@ -109,6 +110,7 @@ class SimRobot:
         safety_config: SafetyConfig | dict | None = None,
         target_smoothing_alpha: float = 0.3,
         position_deadband: float = 0.001,
+        workspace_radius: float = 0.3,
     ):
         if mjcf_path is None and scene_config is None:
             raise ValueError("必须提供 mjcf_path 或 scene_config 之一")
@@ -125,6 +127,7 @@ class SimRobot:
         self._safety_config = self._resolve_safety_config(safety_config)
         self._target_smoothing_alpha = target_smoothing_alpha
         self._position_deadband = position_deadband
+        self._workspace_radius = workspace_radius
 
         self._model: mujoco.MjModel | None = None
         self._qpos_adr: list[int] | None = None
@@ -285,6 +288,16 @@ class SimRobot:
         home = arm_cfg.get("home_qpos")
         home_qpos = np.array(home, dtype=float) if home is not None else None
 
+        joint_limits = []
+        for name in joints:
+            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+            if jid >= 0 and model.jnt_limited[jid]:
+                joint_limits.append(
+                    (float(model.jnt_range[jid, 0]), float(model.jnt_range[jid, 1]))
+                )
+            else:
+                joint_limits.append(None)
+
         return _ArmChannel(
             side=side,
             joint_names=list(joints),
@@ -295,6 +308,7 @@ class SimRobot:
             r_adjust=r_adjust,
             scale=scale,
             home_qpos=home_qpos,
+            joint_limits=joint_limits,
         )
 
     def calibrate(self) -> None:
@@ -359,6 +373,9 @@ class SimRobot:
         )
         self._position_deadband = float(
             robot_cfg.get("position_deadband", self._position_deadband)
+        )
+        self._workspace_radius = float(
+            robot_cfg.get("workspace_radius", self._workspace_radius)
         )
 
         # 向后兼容：保留第一臂属性
@@ -478,9 +495,14 @@ class SimRobot:
                     self.reset_reference()
 
                 # 位置：R_adjust 将 base_link 位移对齐到 MuJoCo world
-                # forward(Pika -y) → MuJoCo +x, up(Pika +z) → MuJoCo +z
                 r_adj = channel.r_adjust[:3, :3]
                 adjusted_pos = r_adj @ np.asarray(delta_pos)
+
+                # 工作空间钳制：限制目标偏移量，防止 IK 发散
+                norm = np.linalg.norm(adjusted_pos)
+                if norm > self._workspace_radius:
+                    adjusted_pos = adjusted_pos * (self._workspace_radius / norm)
+
                 target_pos = channel.T_zero[:3, 3] + channel.scale * adjusted_pos
 
                 # 旋转：相对旋转经 R_adjust 对齐后叠加到 T_zero 方向
@@ -498,6 +520,13 @@ class SimRobot:
                 joint_angles = channel.ik_solver.solve(
                     target_pos, target_quat, current_qpos
                 )
+                ik_dt_ms = (time.perf_counter() - t0) * 1000.0
+
+                # 关节限位钳制：防止 IK 发散产生超限角度
+                if channel.joint_limits is not None:
+                    for i, limits in enumerate(channel.joint_limits):
+                        if limits is not None:
+                            joint_angles[i] = np.clip(joint_angles[i], limits[0], limits[1])
                 ik_dt_ms = (time.perf_counter() - t0) * 1000.0
 
                 channel.ik_call_count += 1
