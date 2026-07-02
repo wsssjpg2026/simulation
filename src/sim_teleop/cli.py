@@ -152,6 +152,12 @@ def _run_pipeline(cfg: RecordConfig) -> None:
     robot.connect()
     teleop.connect()
 
+    # rospy.init_node()（在 ROSPoseSource.connect 内调用）会替换 SIGINT handler
+    # 为 _ros_signal，导致 Ctrl+C 无法中断 time.sleep()。恢复默认 handler。
+    import signal
+
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
     dataset = None
     if cfg.record_dataset:
         dataset = build_dataset(
@@ -178,7 +184,11 @@ def _run_pipeline(cfg: RecordConfig) -> None:
                 )
             else:
                 _teleop_loop(robot, teleop, viewer_ctx, cfg)
+    except KeyboardInterrupt:
+        logger.info("Interrupted by user (Ctrl+C)")
     finally:
+        if viewer_ctx is not None:
+            viewer_ctx.__exit__(None, None, None)
         teleop.disconnect()
         robot.disconnect()
 
