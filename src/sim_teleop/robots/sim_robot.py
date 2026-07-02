@@ -20,7 +20,7 @@ import numpy as np
 
 from sim_teleop.ik.base import IKSolver
 from sim_teleop.ik.dls import DLSIKSolver
-from sim_teleop.math.transforms import compute_result, pose_to_matrix, quat_to_matrix
+from sim_teleop.math.transforms import pose_to_matrix
 from sim_teleop.safety.collision_monitor import CollisionMonitor
 from sim_teleop.safety.config import SafetyConfig
 from sim_teleop.safety.joint_limits import JointLimitMonitor
@@ -465,7 +465,6 @@ class SimRobot:
         for side, channel in self._arms.items():
             arm_action = action[side] if side in action else action
             delta_pos = arm_action["delta_pos"]
-            delta_quat = arm_action["delta_quat"]
 
             # 死区滤波：ΔT 平移小于阈值时保持上一帧目标，过滤静止噪声
             if (
@@ -474,17 +473,15 @@ class SimRobot:
             ):
                 joint_angles = channel.smoothed_qpos
             else:
-                delta_T = quat_to_matrix(delta_pos, delta_quat)
-
                 if channel.T_zero is None:
                     self.reset_reference()
 
-                result_T = compute_result(
-                    channel.T_zero, delta_T, channel.r_adjust, channel.scale
-                )
-                target_pos = result_T[:3, 3].copy()
+                # 世界坐标系增量映射：target = T_zero_pos + scale * delta_pos
+                # 手向前(world +x) → 臂向前；手向左(world +y) → 臂向左
+                # 旋转部分固定在 T_zero 方向（不做旋转遥操，避免 IK 不稳定）
+                target_pos = channel.T_zero[:3, 3] + channel.scale * np.asarray(delta_pos)
                 target_quat = np.zeros(4)
-                mujoco.mju_mat2Quat(target_quat, result_T[:3, :3].flatten())
+                mujoco.mju_mat2Quat(target_quat, channel.T_zero[:3, :3].flatten())
 
                 current_qpos = np.array([snap.qpos[adr] for adr in channel.qpos_adr])
 
