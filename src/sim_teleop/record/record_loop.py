@@ -238,9 +238,8 @@ def _record_frame(
 
 def _check_pose_health(teleop: Any) -> None:
     """如果有 check_health 方法则调用，检测 ROS topic 频率/数据过期。"""
-    pose_source = getattr(teleop, "_pose_source", None)
-    if pose_source is not None and hasattr(pose_source, "check_health"):
-        pose_source.check_health()
+    if hasattr(teleop, "check_health"):
+        teleop.check_health()
 
 
 def _record_episode_fixed(
@@ -339,6 +338,12 @@ def _record_episode_events(
         frame_idx += 1
         if frame_idx % health_check_interval == 0:
             _check_pose_health(teleop)
+
+        elapsed = time.perf_counter() - loop_start
+        sleep_time = frame_dt - elapsed
+        if sleep_time > 0:
+            time.sleep(sleep_time)
+
         if frame_idx % 30 == 0:
             total_dt = time.perf_counter() - loop_start
             actual_fps = 1.0 / max(total_dt, 1e-6)
@@ -346,8 +351,3 @@ def _record_episode_events(
                 "Episode %d: frame %d (%.1f Hz)",
                 episode_idx + 1, frame_idx, actual_fps,
             )
-
-        elapsed = time.perf_counter() - loop_start
-        sleep_time = frame_dt - elapsed
-        if sleep_time > 0:
-            time.sleep(sleep_time)

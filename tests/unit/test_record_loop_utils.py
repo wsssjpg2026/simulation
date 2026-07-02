@@ -30,33 +30,22 @@ def clean_logging():
 class TestCheckPoseHealth:
     def test_calls_check_health_when_available(self):
         """teleop 有 check_health 方法时应调用。"""
-        mock_source = MagicMock()
-        mock_source.check_health = MagicMock(return_value={})
         teleop = MagicMock()
-        teleop._pose_source = mock_source
+        teleop.check_health = MagicMock(return_value={})
 
         _check_pose_health(teleop)
 
-        mock_source.check_health.assert_called_once()
-
-    def test_no_error_when_pose_source_missing(self):
-        """teleop 无 _pose_source 属性时不报错。"""
-        teleop = MagicMock(spec=[])  # 无任何属性
-
-        _check_pose_health(teleop)  # should not raise
+        teleop.check_health.assert_called_once()
 
     def test_no_error_when_check_health_missing(self):
-        """pose_source 无 check_health 方法时不报错。"""
-        mock_source = MagicMock(spec=["get_latest_pose"])
-        teleop = MagicMock()
-        teleop._pose_source = mock_source
+        """teleop 无 check_health 方法时不报错。"""
+        teleop = MagicMock(spec=["get_action"])
 
         _check_pose_health(teleop)  # should not raise
 
-    def test_no_error_when_pose_source_is_none(self):
-        """pose_source 为 None 时不报错。"""
-        teleop = MagicMock()
-        teleop._pose_source = None
+    def test_no_error_when_teleop_has_no_attributes(self):
+        """teleop 无任何方法时不报错。"""
+        teleop = MagicMock(spec=[])
 
         _check_pose_health(teleop)  # should not raise
 

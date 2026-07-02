@@ -228,16 +228,14 @@ class ROSPoseSource(PoseSource):
     # ── 频率监控（Issue 008）─────────────────────────────────────
 
     def _record_pose_timestamp(self, ts: float | None = None) -> None:
-        """记录 pose 消息到达时间戳（测试注入用；生产回调直接 append）。"""
+        """记录 pose 消息到达时间戳（回调中在锁内调用）。"""
         t = ts if ts is not None else time.monotonic()
-        with self._lock:
-            self._pose_timestamps.append(t)
+        self._pose_timestamps.append(t)
 
     def _record_gripper_timestamp(self, ts: float | None = None) -> None:
-        """记录 gripper 消息到达时间戳（测试注入用；生产回调直接 append）。"""
+        """记录 gripper 消息到达时间戳（回调中在锁内调用）。"""
         t = ts if ts is not None else time.monotonic()
-        with self._lock:
-            self._gripper_timestamps.append(t)
+        self._gripper_timestamps.append(t)
 
     def _compute_freq(self, timestamps: deque[float]) -> float | None:
         """从时间戳列表计算实际频率。"""
@@ -349,7 +347,7 @@ class ROSPoseSource(PoseSource):
         with self._lock:
             self._position = pos
             self._rotation = rot
-            self._pose_timestamps.append(time.monotonic())
+            self._record_pose_timestamp()
             if not self._pose_received:
                 self._pose_received = True
                 logger.debug(
@@ -370,7 +368,7 @@ class ROSPoseSource(PoseSource):
 
         with self._lock:
             self._gripper = normalized
-            self._gripper_timestamps.append(time.monotonic())
+            self._record_gripper_timestamp()
             if not self._gripper_received:
                 self._gripper_received = True
                 logger.debug(

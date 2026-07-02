@@ -117,6 +117,16 @@ class PikaSenseTeleoperator:
     def send_feedback(self, feedback: dict) -> None:
         pass
 
+    def check_health(self) -> dict[str, float | bool | None] | None:
+        """委托 pose_source.check_health()，如果可用。
+
+        Returns:
+            健康状态字典，或 None（pose_source 无 check_health 时）
+        """
+        if hasattr(self._pose_source, "check_health"):
+            return self._pose_source.check_health()
+        return None
+
     def disconnect(self) -> None:
         self._pose_source.disconnect()
         self._connected = False

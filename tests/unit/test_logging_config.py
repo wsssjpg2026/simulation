@@ -67,6 +67,21 @@ class TestSetupLogging:
         setup_logging(log_dir=tmp_path, root_level="DEBUG")
         assert logging.getLogger().level == logging.DEBUG
 
+    def test_invalid_console_level_raises(self, tmp_path, clean_logging):
+        with pytest.raises(ValueError, match="Invalid log level"):
+            setup_logging(log_dir=tmp_path, console_level="VERBOSE")
+
+    def test_invalid_file_level_raises(self, tmp_path, clean_logging):
+        with pytest.raises(ValueError, match="Invalid log level"):
+            setup_logging(log_dir=tmp_path, file_level="TRACE")
+
+    def test_invalid_module_level_raises(self, tmp_path, clean_logging):
+        with pytest.raises(ValueError, match="Invalid log level"):
+            setup_logging(
+                log_dir=tmp_path,
+                module_levels={"some.module": "Bogus"},
+            )
+
 
 class TestLogOutput:
     def test_message_written_to_file(self, tmp_path, clean_logging):

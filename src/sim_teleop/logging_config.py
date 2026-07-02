@@ -23,6 +23,14 @@ LOG_FORMAT = "%(asctime)s [%(levelname)-7s] [%(name)s] %(message)s"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
+def _parse_level(level_name: str) -> int:
+    """将级别名称转为 logging 常量，无效时 raise ValueError。"""
+    level = getattr(logging, level_name.upper(), None)
+    if not isinstance(level, int):
+        raise ValueError(f"Invalid log level: '{level_name}'")
+    return level
+
+
 def setup_logging(
     log_dir: str | Path | None = None,
     console_level: str = "INFO",
@@ -44,16 +52,19 @@ def setup_logging(
 
     Returns:
         日志文件路径，或 None（未配置文件输出时）
+
+    Raises:
+        ValueError: 任何级别名称无效时
     """
     root = logging.getLogger()
     root.handlers.clear()
-    root.setLevel(getattr(logging, root_level.upper(), logging.DEBUG))
+    root.setLevel(_parse_level(root_level))
 
     formatter = logging.Formatter(LOG_FORMAT, datefmt=DATE_FORMAT)
 
     # 终端 handler
     console_handler = logging.StreamHandler(sys.stderr)
-    console_handler.setLevel(getattr(logging, console_level.upper(), logging.INFO))
+    console_handler.setLevel(_parse_level(console_level))
     console_handler.setFormatter(formatter)
     root.addHandler(console_handler)
 
@@ -66,7 +77,7 @@ def setup_logging(
         log_path = log_dir / f"{timestamp}.log"
 
         file_handler = logging.FileHandler(log_path, encoding="utf-8")
-        file_handler.setLevel(getattr(logging, file_level.upper(), logging.DEBUG))
+        file_handler.setLevel(_parse_level(file_level))
         file_handler.setFormatter(formatter)
         root.addHandler(file_handler)
 
@@ -85,7 +96,7 @@ def setup_logging(
     if module_levels:
         for module_name, level_name in module_levels.items():
             mod_logger = logging.getLogger(module_name)
-            mod_logger.setLevel(getattr(logging, level_name.upper(), logging.DEBUG))
+            mod_logger.setLevel(_parse_level(level_name))
 
     return log_path
 
