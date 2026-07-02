@@ -62,6 +62,7 @@ class ROSPoseSource(PoseSource):
         expected_gripper_freq: float | None = None,
         freq_tolerance: float = 0.3,
         staleness_timeout_s: float = 1.0,
+        require_gripper: bool = True,
     ):
         if side not in _VALID_SIDES:
             raise ValueError(f"side must be 'left' or 'right', got '{side}'")
@@ -73,6 +74,7 @@ class ROSPoseSource(PoseSource):
         self._gripper_topic = gripper_topic or f"/gripper_{suffix}/data"
         self._connect_timeout_s = connect_timeout_s
         self._gripper_max_distance = gripper_max_distance
+        self._require_gripper = require_gripper
 
         # 频率监控
         self._expected_pose_freq = expected_pose_freq
@@ -135,26 +137,33 @@ class ROSPoseSource(PoseSource):
 
         self._pose_callback(pose_msg)
 
-        try:
-            gripper_msg = rospy.wait_for_message(
-                self._gripper_topic, Gripper, timeout=self._connect_timeout_s
-            )
-        except rospy.ROSException:
-            logger.error(
-                "ROSPoseSource[%s] timed out waiting for gripper on %s",
-                self._side,
-                self._gripper_topic,
-            )
-            raise
+        if self._require_gripper:
+            try:
+                gripper_msg = rospy.wait_for_message(
+                    self._gripper_topic, Gripper, timeout=self._connect_timeout_s
+                )
+            except rospy.ROSException:
+                logger.error(
+                    "ROSPoseSource[%s] timed out waiting for gripper on %s",
+                    self._side,
+                    self._gripper_topic,
+                )
+                raise
 
-        self._gripper_callback(gripper_msg)
+            self._gripper_callback(gripper_msg)
+        else:
+            logger.info(
+                "ROSPoseSource[%s] gripper optional, skipping wait_for_message",
+                self._side,
+            )
 
         self._sub_pose = rospy.Subscriber(
             self._pose_topic, PoseStamped, self._pose_callback
         )
-        self._sub_gripper = rospy.Subscriber(
-            self._gripper_topic, Gripper, self._gripper_callback
-        )
+        if self._require_gripper:
+            self._sub_gripper = rospy.Subscriber(
+                self._gripper_topic, Gripper, self._gripper_callback
+            )
 
         logger.info(
             "ROSPoseSource[%s] connected: pose=%s, gripper=%s",
