@@ -227,3 +227,16 @@ class TestStdinRecenterWatcher:
         w.request()  # 多次按键合并为一次
         assert w.consume() is True
         assert w.consume() is False
+
+    def test_eof_line_does_not_fire(self):
+        """EOF（readline 返回 ''，如默认 conda run 不转发 stdin）不得触发 re-center。"""
+        w = _StdinRecenterWatcher()
+        assert w._on_line("") is False  # EOF → 不触发，返回 False（停止监听）
+        assert w.consume() is False     # 没有触发请求
+
+    def test_newline_line_fires(self):
+        """真实回车（含纯 '\\n'）应触发一次。"""
+        w = _StdinRecenterWatcher()
+        assert w._on_line("\n") is True
+        assert w.consume() is True
+        assert w.consume() is False

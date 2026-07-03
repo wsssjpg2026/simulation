@@ -221,8 +221,17 @@ class _StdinRecenterWatcher:
                         [sys.stdin], [], [], self._poll_interval
                     )
                     if ready:
-                        sys.stdin.readline()
-                        self._event.set()
+                        # readline() 在 EOF（stdin 被关闭/未转发，如默认 conda run）
+                        # 时返回 ''。此时必须退出，否则 select 会立即反复返回
+                        # ready → 持续触发 re-center → 每帧重锁 T_begin/T_zero
+                        # → 机械臂无法累积运动（"卡死"）。
+                        if not self._on_line(sys.stdin.readline()):
+                            logger.warning(
+                                "Re-center: stdin 已关闭（EOF），监听退出。"
+                                "若需 re-center，用 conda run --no-capture-output "
+                                "或 conda activate 启动以保证 stdin 转发。"
+                            )
+                            break
                 except (OSError, ValueError):
                     # stdin 关闭或不可选 → 退出监听（不影响遥操）
                     break
@@ -230,6 +239,17 @@ class _StdinRecenterWatcher:
                     break
 
         self._thread = threading.Thread(target=_watch, daemon=True)
+
+    def _on_line(self, line: str) -> bool:
+        """处理一行 stdin 输入。返回 False 表示 EOF，调用方应停止监听。
+
+        - 空串 '' = EOF（stdin 关闭/未转发）→ 不触发，返回 False
+        - 任何非空（含纯 '\\n' 回车）→ 触发一次 re-center，返回 True
+        """
+        if line == "":
+            return False
+        self._event.set()
+        return True
         self._thread.start()
 
     def request(self) -> None:

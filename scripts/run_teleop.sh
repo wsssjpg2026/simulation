@@ -29,8 +29,11 @@ fi
 cd "$PROJECT_DIR"
 MODE="${1:-teleoperate}"
 
+# --no-capture-output: conda run 默认会捕获输出且【不转发 stdin】，导致
+#   (1) re-center 回车收不到；(2) 日志不实时。--no-capture-output 让 stdin/stdout
+#   直通终端，re-center 可用、日志实时刷新。
 if [ "$MODE" = "record" ]; then
-    exec conda run -n mujoco sim-teleop-record --robot.scene_path=configs/jaka_dual_table.yaml
+    exec conda run --no-capture-output -n mujoco sim-teleop-record --robot.scene_path=configs/jaka_dual_table.yaml
 else
-    exec conda run -n mujoco sim-teleop-teleoperate --robot.scene_path=configs/jaka_dual_table.yaml
+    exec conda run --no-capture-output -n mujoco sim-teleop-teleoperate --robot.scene_path=configs/jaka_dual_table.yaml
 fi
