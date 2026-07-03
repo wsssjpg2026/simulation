@@ -194,16 +194,19 @@ def _run_pipeline(cfg: RecordConfig) -> None:
         robot.disconnect()
 
 
-class _StdinRecenterWatcher:
-    """监听 stdin 的 re-center 按键（守护线程），线程安全标志。
+class _RecenterTrigger:
+    """Re-center 触发器：stdin 回车 + ROS topic 双通道，任一触发即置标志。
 
-    用户在终端按回车 → 置标志 → _teleop_loop 主循环 consume() 后重新锁定
-    T_begin（pika）+ T_zero（机械臂）于当前位姿，使当前状态成为新中立位。
+    主循环 consume() 后重新锁定 T_begin（pika）+ T_zero（机械臂）于当前位姿，
+    使当前状态成为新中立位。
 
-    无第三方依赖：用 select 非阻塞轮询 sys.stdin。viewer 抢焦点时可能收不到
-    按键（已知限制）；headless（viewer 起不来）时终端保留焦点，可用。
-    stdin 不可选（如被 conda run 关闭）时监听线程自动退出，不影响遥操。
+    两条通道：
+    - ROS topic（稳定，推荐）：`rostopic pub /sim_teleop/recenter std_msgs/Empty --once`
+    - stdin 回车（尽力而为）：conda run 不分配 PTY，交互终端里回车未必送达；
+      stdin 关闭（EOF）时监听线程自动退出，不影响遥操。
     """
+
+    RECENTER_TOPIC = "/sim_teleop/recenter"
 
     def __init__(self, poll_interval: float = 0.2):
         self._event = threading.Event()
@@ -211,7 +214,7 @@ class _StdinRecenterWatcher:
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        """启动守护线程轮询 stdin。"""
+        """启动 stdin 监听线程（尽力而为）+ ROS topic 订阅（稳定）。"""
         import select
 
         def _watch() -> None:
@@ -226,19 +229,32 @@ class _StdinRecenterWatcher:
                         # ready → 持续触发 re-center → 每帧重锁 T_begin/T_zero
                         # → 机械臂无法累积运动（"卡死"）。
                         if not self._on_line(sys.stdin.readline()):
-                            logger.warning(
-                                "Re-center: stdin 已关闭（EOF），监听退出。"
-                                "若需 re-center，用 conda run --no-capture-output "
-                                "或 conda activate 启动以保证 stdin 转发。"
+                            logger.info(
+                                "Re-center: stdin 不可用（EOF），改用 ROS topic："
+                                "rostopic pub %s std_msgs/Empty --once",
+                                self.RECENTER_TOPIC,
                             )
                             break
                 except (OSError, ValueError):
-                    # stdin 关闭或不可选 → 退出监听（不影响遥操）
-                    break
+                    break  # stdin 不可选 → 退出监听（不影响遥操）
                 except Exception:  # noqa: BLE001 - 监听线程不得拖垮遥操
                     break
 
         self._thread = threading.Thread(target=_watch, daemon=True)
+        self._thread.start()
+
+        # ROS topic 订阅（稳定通道，不依赖 stdin/TTY）
+        try:
+            import rospy
+            from std_msgs.msg import Empty
+
+            rospy.Subscriber(self.RECENTER_TOPIC, Empty, lambda _msg: self.request())
+            logger.info(
+                "Re-center (ROS topic): rostopic pub %s std_msgs/Empty --once",
+                self.RECENTER_TOPIC,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Re-center ROS topic 订阅失败: %s", e)
 
     def _on_line(self, line: str) -> bool:
         """处理一行 stdin 输入。返回 False 表示 EOF，调用方应停止监听。
@@ -250,10 +266,9 @@ class _StdinRecenterWatcher:
             return False
         self._event.set()
         return True
-        self._thread.start()
 
     def request(self) -> None:
-        """直接触发一次 re-center 请求（测试用）。"""
+        """直接触发一次 re-center 请求（ROS 回调 / 测试用）。"""
         self._event.set()
 
     def consume(self) -> bool:
@@ -281,11 +296,12 @@ def _teleop_loop(
     robot.reset()
     teleop.reset_reference()
 
-    recenter = _StdinRecenterWatcher()
+    recenter = _RecenterTrigger()
     recenter.start()
     logger.info(
-        "Re-center: 在此终端按回车 → 以当前位姿重新锁定中立位 "
-        "(T_begin + T_zero)"
+        "Re-center: 拿起 pika 摆好握姿后，在任一 ROS 终端执行 "
+        "`rostopic pub /sim_teleop/recenter std_msgs/Empty --once` "
+        "重新锁定中立位（T_begin + T_zero）"
     )
 
     frame_dt = 1.0 / cfg.fps

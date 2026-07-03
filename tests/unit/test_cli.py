@@ -18,7 +18,7 @@ from sim_teleop.cli import (
     _main,
     _parse_module_levels,
     _parse_record_config,
-    _StdinRecenterWatcher,
+    _RecenterTrigger,
     record,
     record_entry,
     teleoperate,
@@ -209,34 +209,40 @@ class TestParseRecordConfig:
 
 
 class TestStdinRecenterWatcher:
-    """re-center 标志逻辑（不测 start() 的 stdin I/O）。"""
+    """re-center 触发器标志逻辑（不测 start() 的 stdin/ROS I/O）。"""
 
     def test_no_request_returns_false(self):
-        w = _StdinRecenterWatcher()
+        w = _RecenterTrigger()
         assert w.consume() is False
 
     def test_request_then_consume_once(self):
-        w = _StdinRecenterWatcher()
+        w = _RecenterTrigger()
         w.request()
         assert w.consume() is True
         assert w.consume() is False  # 已清，不重复触发
 
     def test_multiple_requests_coalesce_to_one_consume(self):
-        w = _StdinRecenterWatcher()
+        w = _RecenterTrigger()
         w.request()
-        w.request()  # 多次按键合并为一次
+        w.request()  # 多次触发合并为一次
         assert w.consume() is True
         assert w.consume() is False
 
     def test_eof_line_does_not_fire(self):
         """EOF（readline 返回 ''，如默认 conda run 不转发 stdin）不得触发 re-center。"""
-        w = _StdinRecenterWatcher()
+        w = _RecenterTrigger()
         assert w._on_line("") is False  # EOF → 不触发，返回 False（停止监听）
         assert w.consume() is False     # 没有触发请求
 
     def test_newline_line_fires(self):
         """真实回车（含纯 '\\n'）应触发一次。"""
-        w = _StdinRecenterWatcher()
+        w = _RecenterTrigger()
         assert w._on_line("\n") is True
         assert w.consume() is True
         assert w.consume() is False
+
+    def test_ros_callback_fires_via_request(self):
+        """ROS topic 回调通过 request() 触发（与 stdin 同一标志）。"""
+        w = _RecenterTrigger()
+        w.request()  # ROS Subscriber 回调即调用此方法
+        assert w.consume() is True
