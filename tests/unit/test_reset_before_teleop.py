@@ -4,7 +4,7 @@ Bug: _teleop_loop 和 sim_record 首个 episode 都不从 home 位姿出发，
 臂停留在 qpos0（全零 = 完全展开 = 奇异点），IK 发散，机械臂不动。
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 

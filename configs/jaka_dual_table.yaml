@@ -6,6 +6,19 @@
 # 使用方式:
 #   sim-teleop-record --robot.scene_path=configs/jaka_dual_table.yaml ...
 
+# ── 位姿数据源 ──────────────────────────────────────────────────
+# 默认走 tf（get_code 纯光学追踪，无 IMU 融合，坐标系稳定）：
+#   start_pika_sim.sh 默认启动 get_code，它只发 /tf（base_link→LHR-序列号）。
+# child_frame 留空时由 factory 从环境变量 pika_L_code / pika_R_code 解析
+# （与 pika_sim.launch 的 left_hand_code / right_hand_code 同源）。
+# 需回退到含 IMU 融合的 pika_double_locator 时：
+#   1. type 改 ros；2. start_pika_sim.sh 加 profile:=imu_fusion
+pose_source:
+  type: tf
+  parent_frame: base_link
+  left_child_frame: null   # null → 环境变量 pika_L_code
+  right_child_frame: null  # null → 环境变量 pika_R_code
+
 # ── 机械臂配置 ──────────────────────────────────────────────────
 robot:
   # 单臂 MJCF 路径（框架自动生成双臂场景）
@@ -67,6 +80,7 @@ robot:
   position_deadband: 0.005        # 位置死区 (米), 小于此值的 ΔT 被忽略
   workspace_radius: "80%"         # 工作空间半径，支持百分比(臂展比例)或绝对值(米)
   position_filter_alpha: 0.2      # Pika 位姿低通滤波因子 (0=极平滑, 1=无滤波)
+  rotation_filter_alpha: 0.3      # Pika 旋转 SLERP 滤波因子 (0=极平滑, 1=无滤波)
 
   # ── 重置策略 ──────────────────────────────────────────────
   reset:

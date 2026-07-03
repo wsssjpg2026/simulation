@@ -28,7 +28,8 @@ Pika 遥操的核心策略。不直接使用 Pika 的绝对位姿，而是计算
 
 ### PoseSource
 位姿数据源抽象接口。可插拔设计，支持 pika_sdk 直连和 ROS topic 两种数据通路。
-- `ROSPoseSource`：订阅 ROS topic（/pika_pose_l/r + /gripper_l/r/data）— **MVP 实现**
+- `ROSPoseSource`：订阅 ROS topic（/pika_pose_l/r + /gripper_l/r/data）— pika_double_locator（含 IMU 融合，噪声大）
+- `TFPoseSource`：读 ROS /tf（base_link→tracker 序列号）+ /gripper_l/r/data — get_code 纯光学追踪（无 IMU 融合，稳定），**推荐默认**
 - `SDKPoseSource`：pika_sdk 直连（pysurvive + pyserial，零 ROS 依赖）— 后续
 - `MockPoseSource`：测试用，回放预录位姿序列
 - 统一接口：`get_latest_pose() -> (position[3], rotation[4])`, `get_latest_gripper() -> float`

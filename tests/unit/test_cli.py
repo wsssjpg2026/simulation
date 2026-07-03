@@ -165,9 +165,9 @@ class TestParseRecordConfig:
         cfg = _parse_record_config(["--teleop.pose_source.type=mock"])
         assert cfg.pose_source_type == "mock"
 
-    def test_default_pose_source_is_ros(self):
+    def test_default_pose_source_is_config_driven(self):
         cfg = _parse_record_config([])
-        assert cfg.pose_source_type == "ros"
+        assert cfg.pose_source_type is None  # None → build_teleop 从 config 解析
 
     def test_parses_full_command(self):
         opts = [

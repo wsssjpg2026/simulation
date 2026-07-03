@@ -3,15 +3,14 @@
 订阅 Pika Sense 发布的 ROS topic，后台回调异步更新缓存。
 get_latest_pose() / get_latest_gripper() 非阻塞返回缓存值。
 
-构造时指定 side（"left" / "right"），每个实例只订阅单侧 topic。
-双臂场景创建两个 ROSPoseSource 实例（left + right）。
+数据直通模式：不做任何滤波/剔除/冻结，原始数据直接缓存。
+内置 PoseMonitor 记录帧间跳变、频率、accurate 标志等 debug 指标，
+定期输出汇总日志帮助定位数据质量问题。
 
 Topic 约定（Pika ROS 默认）：
-  /pika_pose_l, /pika_pose_r   — geometry_msgs/PoseStamped（左手/右手位姿）
-  /gripper_l/data, /gripper_r/data — data_msgs/Gripper（夹爪 distance，米）
-
-四元数转换：ROS 消息使用 [x,y,z,w]，基类 PoseSource 约定为 [w,x,y,z]。
-夹爪归一化：ROS distance（米，[0, gripper_max_distance]）→ [0.0, 1.0]（0.0=闭合, 1.0=张开）。
+  /pika_pose_l, /pika_pose_r   — geometry_msgs/PoseStamped
+  /gripper_l/data, /gripper_r/data — data_msgs/Gripper
+  /pika_localization_status_{l|r} — data_msgs/LocalizationStatus（accurate 标志）
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from collections import deque
 import numpy as np
 
 from sim_teleop.pose.base import HealthStatus, PoseSource
+from sim_teleop.pose.monitor import PoseMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -38,22 +38,23 @@ _VALID_SIDES = ("left", "right")
 
 
 class ROSPoseSource(PoseSource):
-    """通过 ROS topic 获取 Pika Sense 位姿的 PoseSource。
+    """通过 ROS topic 获取 Pika Sense 位姿的 PoseSource（数据直通 + 质量监控）。
 
     Args:
-        side: "left" 或 "right"，决定默认 topic 名称
-        node_name: rospy 节点名（默认 "sim_teleop_pika"）
-        pose_topic: 自定义位姿 topic（默认 /pika_pose_{l|r}）
-        gripper_topic: 自定义夹爪 topic（默认 /gripper_{l|r}/data）
-        connect_timeout_s: connect 时等待首批消息的超时秒数（默认 2.0）
-        gripper_max_distance: 夹爪完全张开时的物理距离（米，默认 0.098），
-            用于将 ROS 原始 distance 归一化到 [0.0, 1.0]
-        expected_pose_freq: 位姿数据期望频率（Hz），None 时不检查
-        expected_gripper_freq: 夹爪数据期望频率（Hz），None 时不检查
-        freq_tolerance: 频率偏差容忍度（比例，如 0.3 = ±30%）
-        staleness_timeout_s: 数据过期阈值（秒），超过此时间无更新则 WARNING
-        require_gripper: connect 时是否等待夹爪 topic（False 时跳过夹爪）
+        side: "left" 或 "right"
+        node_name: rospy 节点名
+        pose_topic: 自定义位姿 topic
+        gripper_topic: 自定义夹爪 topic
+        connect_timeout_s: connect 时等待首批消息的超时秒数
+        gripper_max_distance: 夹爪完全张开时的物理距离（米）
+        expected_pose_freq: 位姿数据期望频率（Hz）
+        expected_gripper_freq: 夹爪数据期望频率（Hz）
+        freq_tolerance: 频率偏差容忍度（比例）
+        staleness_timeout_s: 数据过期阈值（秒）
+        require_gripper: connect 时是否等待夹爪 topic
         freq_buffer_size: 频率计算用的最大时间戳样本数
+        status_topic: 定位质量 topic
+        monitor_interval: 监控汇总日志输出间隔（帧数，默认 300）
     """
 
     def __init__(
@@ -70,20 +71,22 @@ class ROSPoseSource(PoseSource):
         staleness_timeout_s: float = 1.0,
         require_gripper: bool = True,
         freq_buffer_size: int = 100,
+        status_topic: str | None = None,
+        monitor_interval: int = 300,
     ):
         if side not in _VALID_SIDES:
             raise ValueError(f"side must be 'left' or 'right', got '{side}'")
 
         self._side = side
         self._node_name = node_name
-        suffix = side[0]  # "l" or "r"
+        suffix = side[0]
         self._pose_topic = pose_topic or f"/pika_pose_{suffix}"
         self._gripper_topic = gripper_topic or f"/gripper_{suffix}/data"
+        self._status_topic = status_topic or f"/pika_localization_status_{suffix}"
         self._connect_timeout_s = connect_timeout_s
         self._gripper_max_distance = gripper_max_distance
         self._require_gripper = require_gripper
 
-        # 频率监控
         self._expected_pose_freq = expected_pose_freq
         self._expected_gripper_freq = expected_gripper_freq
         self._freq_tolerance = freq_tolerance
@@ -92,27 +95,22 @@ class ROSPoseSource(PoseSource):
         self._gripper_timestamps: deque[float] = deque(maxlen=freq_buffer_size)
 
         self._position: np.ndarray | None = None
-        self._rotation: np.ndarray | None = None  # [w, x, y, z]
+        self._rotation: np.ndarray | None = None
         self._gripper: float | None = None
         self._lock = threading.Lock()
         self._pose_received = False
         self._gripper_received = False
+        self._accurate = True
 
         self._sub_pose = None
         self._sub_gripper = None
+        self._sub_status = None
+
+        self._monitor = PoseMonitor(side=side, log_interval=monitor_interval)
 
     # ── PoseSource 接口 ──────────────────────────────────────────
 
     def connect(self) -> None:
-        """初始化 rospy 节点，校验 topic 存在，订阅 pose 和 gripper。
-
-        连接时通过 wait_for_message 校验 topic 存在并预热缓存，
-        确保 connect 返回后 get_latest_*() 立即可用。
-
-        Raises:
-            RuntimeError: rospy 未安装或 data_msgs/geometry_msgs 缺失
-            rospy.ROSException: topic 在 connect_timeout_s 内无消息
-        """
         if not _ROSPY_AVAILABLE:
             msg = "rospy is not available. Install ROS and rospkg: pip install rospkg"
             logger.error(msg)
@@ -129,7 +127,6 @@ class ROSPoseSource(PoseSource):
             logger.error(msg)
             raise RuntimeError(msg) from e
 
-        # 校验 topic 存在（有 publisher 在发布），同时预热缓存
         try:
             pose_msg = rospy.wait_for_message(
                 self._pose_topic, PoseStamped, timeout=self._connect_timeout_s
@@ -137,8 +134,7 @@ class ROSPoseSource(PoseSource):
         except rospy.ROSException:
             logger.error(
                 "ROSPoseSource[%s] timed out waiting for pose on %s",
-                self._side,
-                self._pose_topic,
+                self._side, self._pose_topic,
             )
             raise
 
@@ -152,11 +148,9 @@ class ROSPoseSource(PoseSource):
             except rospy.ROSException:
                 logger.error(
                     "ROSPoseSource[%s] timed out waiting for gripper on %s",
-                    self._side,
-                    self._gripper_topic,
+                    self._side, self._gripper_topic,
                 )
                 raise
-
             self._gripper_callback(gripper_msg)
         else:
             logger.info(
@@ -172,21 +166,37 @@ class ROSPoseSource(PoseSource):
                 self._gripper_topic, Gripper, self._gripper_callback
             )
 
+        try:
+            from data_msgs.msg import LocalizationStatus
+            self._sub_status = rospy.Subscriber(
+                self._status_topic, LocalizationStatus, self._status_callback
+            )
+            logger.info(
+                "ROSPoseSource[%s] monitoring localization status: %s",
+                self._side, self._status_topic,
+            )
+        except ImportError:
+            logger.warning(
+                "ROSPoseSource[%s] LocalizationStatus msg unavailable", self._side,
+            )
+
         logger.info(
             "ROSPoseSource[%s] connected: pose=%s, gripper=%s",
-            self._side,
-            self._pose_topic,
-            self._gripper_topic,
+            self._side, self._pose_topic, self._gripper_topic,
         )
 
     def disconnect(self) -> None:
-        """注销 subscriber，清空缓存。"""
         if self._sub_pose is not None:
             self._sub_pose.unregister()
             self._sub_pose = None
         if self._sub_gripper is not None:
             self._sub_gripper.unregister()
             self._sub_gripper = None
+        if self._sub_status is not None:
+            self._sub_status.unregister()
+            self._sub_status = None
+
+        self._monitor.log_summary(force=True)
 
         with self._lock:
             self._position = None
@@ -198,28 +208,12 @@ class ROSPoseSource(PoseSource):
         logger.info("ROSPoseSource[%s] disconnected.", self._side)
 
     def get_latest_pose(self) -> tuple[np.ndarray, np.ndarray]:
-        """返回最新位姿（非阻塞）。
-
-        Returns:
-            position: xyz, shape (3,)
-            rotation: 四元数 [w, x, y, z], shape (4,)
-
-        Raises:
-            RuntimeError: 尚未收到任何位姿数据
-        """
         with self._lock:
             if self._position is None or self._rotation is None:
                 raise RuntimeError("No pose data received yet")
             return self._position.copy(), self._rotation.copy()
 
     def get_latest_gripper(self) -> float:
-        """返回最新夹爪开合度（非阻塞，归一化 [0.0, 1.0]）。
-
-        0.0 = 完全闭合，1.0 = 完全张开。
-
-        Raises:
-            RuntimeError: 尚未收到任何夹爪数据
-        """
         with self._lock:
             if self._gripper is None:
                 raise RuntimeError("No gripper data received yet")
@@ -228,19 +222,15 @@ class ROSPoseSource(PoseSource):
     # ── 频率监控（Issue 008）─────────────────────────────────────
 
     def _record_timestamp(self, buffer: deque[float], ts: float | None = None) -> None:
-        """记录消息到达时间戳到指定缓冲区（回调中在锁内调用）。"""
         buffer.append(ts if ts is not None else time.monotonic())
 
     def _record_pose_timestamp(self, ts: float | None = None) -> None:
-        """记录 pose 消息到达时间戳。"""
         self._record_timestamp(self._pose_timestamps, ts)
 
     def _record_gripper_timestamp(self, ts: float | None = None) -> None:
-        """记录 gripper 消息到达时间戳。"""
         self._record_timestamp(self._gripper_timestamps, ts)
 
     def _compute_freq(self, timestamps: deque[float]) -> float | None:
-        """从时间戳列表计算实际频率。"""
         if len(timestamps) < 2:
             return None
         ts_list = list(timestamps)
@@ -250,21 +240,14 @@ class ROSPoseSource(PoseSource):
         return (len(ts_list) - 1) / duration
 
     def get_pose_frequency(self) -> float | None:
-        """返回 pose 消息实际频率（Hz），数据不足时返回 None。"""
         with self._lock:
             return self._compute_freq(self._pose_timestamps)
 
     def get_gripper_frequency(self) -> float | None:
-        """返回 gripper 消息实际频率（Hz），数据不足时返回 None。"""
         with self._lock:
             return self._compute_freq(self._gripper_timestamps)
 
     def _staleness(self, buffer: deque[float], now: float) -> tuple[bool, float]:
-        """计算缓冲区数据的过期状态。
-
-        Returns:
-            (是否过期, 距上次更新的秒数)。无数据时 (False, 0.0)。
-        """
         if len(buffer) == 0:
             return False, 0.0
         elapsed = now - buffer[-1]
@@ -273,13 +256,6 @@ class ROSPoseSource(PoseSource):
     def _warn_freq_if_abnormal(
         self, kind: str, freq: float | None, expected: float | None
     ) -> None:
-        """频率偏离期望超过容差时记 WARNING。
-
-        Args:
-            kind: "pose" 或 "gripper"（用于日志文案）
-            freq: 实际频率，None 时跳过
-            expected: 期望频率，None 时跳过
-        """
         if freq is None or expected is None:
             return
         ratio = freq / expected
@@ -290,11 +266,6 @@ class ROSPoseSource(PoseSource):
             )
 
     def check_health(self) -> HealthStatus:
-        """检查 pose/gripper 数据健康状态，异常时记录 WARNING。
-
-        Returns:
-            HealthStatus 包含 pose_freq、gripper_freq、pose_stale、gripper_stale
-        """
         now = time.monotonic()
         status = HealthStatus()
 
@@ -327,15 +298,39 @@ class ROSPoseSource(PoseSource):
 
     # ── ROS 回调（rospy 在独立线程中调用）────────────────────────
 
+    def _status_callback(self, msg) -> None:
+        """LocalizationStatus 回调：记录 accurate 标志变化。"""
+        try:
+            accurate = bool(msg.accurate)
+        except (AttributeError, TypeError) as e:
+            logger.warning(
+                "ROSPoseSource[%s] malformed status message: %s", self._side, e
+            )
+            return
+
+        with self._lock:
+            prev = self._accurate
+            self._accurate = accurate
+
+        self._monitor.record_accurate(accurate)
+
+        if prev and not accurate:
+            logger.warning("ROSPoseSource[%s] tracking lost (accurate=false)", self._side)
+        elif not prev and accurate:
+            logger.info("ROSPoseSource[%s] tracking restored (accurate=true)", self._side)
+
     def _pose_callback(self, msg) -> None:
-        """PoseStamped 回调：提取 position + quaternion，转换顺序。"""
+        """PoseStamped 回调：提取 position + quaternion，转换顺序。
+
+        数据直通——不做任何滤波/剔除，原始数据直接缓存。
+        同时记录帧间跳变到 PoseMonitor 供 debug 分析。
+        """
         try:
             pos = np.array([
                 msg.pose.position.x,
                 msg.pose.position.y,
                 msg.pose.position.z,
             ])
-            # ROS quaternion [x, y, z, w] → base [w, x, y, z]
             rot = np.array([
                 msg.pose.orientation.w,
                 msg.pose.orientation.x,
@@ -347,6 +342,8 @@ class ROSPoseSource(PoseSource):
             return
 
         with self._lock:
+            prev_pos = self._position
+            prev_rot = self._rotation
             self._position = pos
             self._rotation = rot
             self._record_pose_timestamp()
@@ -355,6 +352,9 @@ class ROSPoseSource(PoseSource):
                 logger.debug(
                     "ROSPoseSource[%s] first pose received: pos=%s", self._side, pos
                 )
+
+        if prev_pos is not None and prev_rot is not None:
+            self._monitor.record_frame(pos, prev_pos, rot, prev_rot)
 
     def _gripper_callback(self, msg) -> None:
         """Gripper 回调：提取 distance（米）并归一化到 [0.0, 1.0]。"""
@@ -375,7 +375,5 @@ class ROSPoseSource(PoseSource):
                 self._gripper_received = True
                 logger.debug(
                     "ROSPoseSource[%s] first gripper received: dist=%.4fm → %.3f",
-                    self._side,
-                    raw_distance,
-                    normalized,
+                    self._side, raw_distance, normalized,
                 )

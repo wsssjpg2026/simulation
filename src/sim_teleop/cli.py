@@ -60,7 +60,7 @@ class RecordConfig:
     """
 
     scene_path: str | None = None
-    pose_source_type: str = "ros"
+    pose_source_type: str | None = None
     repo_id: str = "sim_teleop/jaka_dual"
     root: str | None = None
     fps: int = 30
@@ -340,7 +340,7 @@ def _parse_record_config(opts: list[str]) -> RecordConfig:
     parser = argparse.ArgumentParser(prog="sim-teleop-record", add_help=False, allow_abbrev=False)
     parser.add_argument("--robot.scene_path", dest="scene_path", default=None)
     parser.add_argument(
-        "--teleop.pose_source.type", dest="pose_source_type", default="ros"
+        "--teleop.pose_source.type", dest="pose_source_type", default=None
     )
     parser.add_argument("--dataset.repo_id", dest="repo_id", default="sim_teleop/jaka_dual")
     parser.add_argument("--dataset.root", dest="root", default=None)

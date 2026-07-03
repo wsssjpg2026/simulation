@@ -2,20 +2,30 @@
   归属说明：本 launch 文件属 Pika Sense 硬件 bring-up（未来 ROS 集成 issue），
   非 Issue 008（安全监控 + 结构化日志）范畴。在 Issue 008 review 中标记为范围蔓延。
 
-  sim_teleop 专用：仅启动 Pika Sense 位姿 + 夹爪（不含任何相机）
+  sim_teleop 专用：启动 Pika Sense 位姿 + 夹爪（不含任何相机）
 
-  发布 topic:
-    位姿: /pika_pose_l, /pika_pose_r        (geometry_msgs/PoseStamped)
-    夹爪: /gripper_l/data, /gripper_r/data   (data_msgs/Gripper)
+  位姿数据源通过 profile 切换：
+    - profile=tf（默认）: get_code，纯光学追踪，无 IMU 融合 → 发 /tf
+        （base_link→LHR-序列号）。坐标系稳定，推荐配合 configs 中的
+        pose_source.type=tf 使用。
+    - profile=imu_fusion : pika_double_locator，含 IMU 融合 → 发 /pika_pose_l|r。
+        基站几何受限时会放大噪声（yaw 跳变），仅作回退/对比用。
+
+  夹爪 topic（两种 profile 共用）:
+    /gripper_l/data, /gripper_r/data   (data_msgs/Gripper)
 
   使用方式:
     source ~/pika_ros/install/setup.bash
-    roslaunch sim_teleop pika_sim.launch
+    bash scripts/start_pika_sim.sh                       # 默认 tf (get_code)
+    bash scripts/start_pika_sim.sh profile:=imu_fusion   # 回退 IMU 融合
 
   前提: 已执行过 pika_localization_setup.bash 设置 tracker 序列号
+        （环境变量 pika_L_code / pika_R_code）
 -->
 <launch>
-    <!-- 双手夹爪串口节点 -->
+    <arg name="profile" default="tf" />
+
+    <!-- 双手夹爪串口节点（两种 profile 共用） -->
     <node pkg="sensor_tools" name="serial_gripper_imu_l" type="serial_gripper_imu" output="screen" respawn="true">
         <param name="serial_port" value="/dev/ttyUSB50"/>
         <param name="joint_name" value="gripper_l_center_joint"/>
@@ -49,13 +59,23 @@
         <remap from="/arm_control_status" to="/arm_control_status_r"/>
     </node>
 
-    <!-- 双手位姿定位器（内联，不启 rviz） -->
-    <node name="pika_double_locator" type="pika_double_locator_node" pkg="pika_locator" output="screen">
-        <param name="left_hand_code" value="$(optenv pika_L_code)"/>
-        <param name="right_hand_code" value="$(optenv pika_R_code)"/>
-        <param name="dist_limit" value="0.2"/>
-        <param name="angle_limit" value="0.2"/>
-        <param name="linear_limit" value="5"/>
-        <param name="angular_limit" value="20"/>
-    </node>
+    <!-- profile=tf：get_code 纯光学追踪（无 IMU 融合），发 /tf -->
+    <group if="$(eval profile == 'tf')">
+        <node name="get_code" type="get_code" pkg="pika_locator" output="screen" />
+    </group>
+
+    <!-- profile=imu_fusion：pika_double_locator（含 IMU 融合），发 /pika_pose_l|r -->
+    <!-- dist_limit/angle_limit 放宽：IMU 融合在基站几何受限时放大波动，
+         严格阈值导致持续 accurate=false。放宽后数据流通，但噪声仍大（仅回退用）。 -->
+    <group if="$(eval profile == 'imu_fusion')">
+        <node name="pika_double_locator" type="pika_double_locator_node" pkg="pika_locator" output="screen">
+            <param name="left_hand_code" value="$(optenv pika_L_code)"/>
+            <param name="right_hand_code" value="$(optenv pika_R_code)"/>
+            <param name="dist_limit" value="100.0"/>
+            <param name="angle_limit" value="100.0"/>
+            <param name="linear_limit" value="500"/>
+            <param name="angular_limit" value="2000"/>
+        </node>
+    </group>
 </launch>
+

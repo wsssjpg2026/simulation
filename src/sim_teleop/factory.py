@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -15,12 +16,17 @@ import numpy as np
 from sim_teleop.events.keyboard_trigger import KeyboardEventTrigger
 from sim_teleop.pose.mock_source import MockPoseSource
 from sim_teleop.pose.ros_source import ROSPoseSource
+from sim_teleop.pose.tf_source import TFPoseSource
 from sim_teleop.record.record_loop import build_features_dict
 from sim_teleop.robots.sim_robot import SimRobot
 from sim_teleop.teleoperators.multi_hand import MultiHandTeleoperator
 from sim_teleop.teleoperators.pika_teleop import PikaSenseTeleoperator
 
 logger = logging.getLogger(__name__)
+
+# TFPoseSource child_frame 的环境变量回退（仅 left/right 有约定序列号环境变量；
+# "primary" 等单臂标识需在 config 中显式配置 child_frame）。
+_CHILD_FRAME_ENV = {"left": "pika_L_code", "right": "pika_R_code"}
 
 
 def _load_config(scene_path: str | Path) -> dict[str, Any]:
@@ -57,7 +63,7 @@ def build_robot(scene_path: str | Path) -> SimRobot:
 
 def build_teleop(
     scene_path: str | Path,
-    pose_source_type: str = "ros",
+    pose_source_type: str | None = None,
 ) -> MultiHandTeleoperator | PikaSenseTeleoperator:
     """从场景配置和位姿源类型构建遥操作适配器。
 
@@ -66,30 +72,80 @@ def build_teleop(
 
     Args:
         scene_path: 场景配置路径
-        pose_source_type: "ros" 或 "mock"
+        pose_source_type: "ros"（pika_double_locator topic）、"tf"（get_code 的 /tf）
+            或 "mock"；None 时读取配置中的 ``pose_source.type``，缺省回退 "ros"
     """
     config = _load_config(scene_path)
     sides = _get_arm_sides(config)
+    pose_cfg = config.get("pose_source", {})
+    if pose_source_type is None:
+        pose_source_type = pose_cfg.get("type", "ros")
 
     teleops: dict[str, PikaSenseTeleoperator] = {}
-    position_filter_alpha = float(config.get("robot", {}).get("position_filter_alpha", 0.2))
     for side in sides:
-        source = _build_pose_source(pose_source_type, side)
-        teleops[side] = PikaSenseTeleoperator(source, position_filter_alpha=position_filter_alpha)
+        source = _build_pose_source(pose_source_type, side, pose_cfg)
+        teleops[side] = PikaSenseTeleoperator(source)
 
     if len(teleops) == 1:
         return next(iter(teleops.values()))
     return MultiHandTeleoperator(teleops)
 
 
-def _build_pose_source(pose_source_type: str, side: str) -> Any:
-    """构建单个 PoseSource 实例。"""
+def _build_pose_source(
+    pose_source_type: str, side: str, pose_cfg: dict[str, Any] | None = None
+) -> Any:
+    """构建单个 PoseSource 实例。
+
+    Args:
+        pose_source_type: "ros" / "tf" / "mock"
+        side: 臂标识（"left"/"right"/"primary"）
+        pose_cfg: pose_source 配置段（tf 模式下提供 parent_frame / child_frame）
+    """
+    pose_cfg = pose_cfg or {}
     if pose_source_type == "ros":
         return ROSPoseSource(side=side)
+    if pose_source_type == "tf":
+        parent = pose_cfg.get("parent_frame", "base_link")
+        child = _resolve_child_frame(side, pose_cfg)
+        return TFPoseSource(side=side, parent_frame=parent, child_frame=child)
     if pose_source_type == "mock":
         return MockPoseSource(_mock_trajectory())
     raise ValueError(
-        f"Unknown pose_source_type '{pose_source_type}', expected 'ros' or 'mock'"
+        f"Unknown pose_source_type '{pose_source_type}', expected 'ros', 'tf' or 'mock'"
+    )
+
+
+def _resolve_child_frame(side: str, pose_cfg: dict[str, Any]) -> str:
+    """解析 TFPoseSource 的 child_frame：config 优先，回退到环境变量。
+
+    get_code 按 tracker 序列号命名 TF 子帧（实测：LHR-AD79F9D0 等），
+    与 pika_sim.launch 中 left_hand_code/right_hand_code 同源，故复用
+    环境变量 pika_L_code / pika_R_code 作为默认。
+
+    Args:
+        side: "left" / "right"
+        pose_cfg: pose_source 配置段
+
+    Returns:
+        child_frame 字符串
+
+    Raises:
+        ValueError: config 与环境变量均未提供时
+    """
+    configured = pose_cfg.get(f"{side}_child_frame")
+    if configured:
+        return str(configured)
+
+    env_var = _CHILD_FRAME_ENV.get(side)
+    if env_var is not None:
+        from_env = os.environ.get(env_var)
+        if from_env:
+            return from_env
+
+    raise ValueError(
+        f"TFPoseSource child_frame not configured: set pose_source.{side}_child_frame "
+        f"in the scene config"
+        + (f" or the {env_var} environment variable" if env_var else "")
     )
 
 
