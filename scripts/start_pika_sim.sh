@@ -15,7 +15,7 @@
 # 前提: tracker 序列号已通过 pika_localization_setup.bash 配置
 #       （环境变量 pika_L_code / pika_R_code）
 
-set -eo pipefail
+set -e
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 PROJECT_DIR="$SCRIPT_DIR/.."
 LOG_DIR="$PROJECT_DIR/data/default/logs"
@@ -40,4 +40,6 @@ LOG_FILE="$LOG_DIR/pika_sim_${TIMESTAMP}.log"
 echo "Pika sim log: $LOG_FILE"
 
 # 不用 exec：需要 tee 同时写终端和文件。Ctrl+C 时 roslaunch 自行 shutdown。
+# 用 PIPESTATUS[0] 透传 roslaunch 退出码（避免 tee 的 0 掩盖崩溃），故无需 pipefail。
 roslaunch "${SCRIPT_DIR}/../launch/pika_sim.launch" "$@" 2>&1 | tee "$LOG_FILE"
+exit "${PIPESTATUS[0]}"
