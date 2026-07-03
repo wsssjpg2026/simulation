@@ -42,10 +42,13 @@ robot:
       gripper_joint: "gripper_joint_l"
       gripper_range: [0.0, 0.098]     # Pika 夹爪 distance (米) → MuJoCo ctrlrange 映射
       motion_scale: 1.0               # 运动缩放因子 (1.0 = 1:1)
-      # Pika base_link → MuJoCo world 坐标系对齐旋转 [roll, pitch, yaw]
-      # 实测：Pika -y = MuJoCo +x (前), Pika +z = MuJoCo +z (上), Pika +x = MuJoCo +y (左)
-      # = 绕 z 轴旋转 +90°
-      r_adjust: [0.0, 0.0, 1.5708]
+      # base_link (get_code 的 /tf) → MuJoCo world 对齐旋转 [roll, pitch, yaw]
+      # 实测标定（scripts/calibrate_r_adjust.py，3 个正交运动捕获）：
+      #   get_code 的 base_link 锚定在基站 LH1（"reference lighthouse"），其朝向
+      #   由基站物理安装决定，与 MuJoCo 世界系无关。标定出 yaw≈56° 为主导项
+      #   （旧值 90° 是给 pika_double_locator 调的且未验证，多了 ~34°，导致"推前→偏左"）。
+      #   小 pitch≈12° 修正基站 z 轴未水平。基站不动则此值稳定，无需每次重标。
+      r_adjust: [0.0162, 0.2047, 0.9766]
 
     right:
       joints: ["joint_1_r", "joint_2_r", "joint_3_r", "joint_4_r", "joint_5_r", "joint_6_r"]
@@ -53,7 +56,7 @@ robot:
       gripper_joint: "gripper_joint_r"
       gripper_range: [0.0, 0.098]
       motion_scale: 1.0
-      r_adjust: [0.0, 0.0, 1.5708]
+      r_adjust: [0.0162, 0.2047, 0.9766]
 
   # 非遥操关节保持策略（人形机器人用，双臂场景留空）
   extra_joints:
