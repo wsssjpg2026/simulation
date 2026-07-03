@@ -374,9 +374,37 @@ class SimRobot:
         self._position_deadband = float(
             robot_cfg.get("position_deadband", self._position_deadband)
         )
-        self._workspace_radius = float(
-            robot_cfg.get("workspace_radius", self._workspace_radius)
-        )
+        # workspace_radius 支持：绝对值（米）或百分比（如 "80%" = 臂展的80%）
+        ws_cfg = robot_cfg.get("workspace_radius", self._workspace_radius)
+        if isinstance(ws_cfg, str) and ws_cfg.endswith("%"):
+            pct = float(ws_cfg.rstrip("%")) / 100.0
+            first_side = next(iter(meta.tcp_sites))
+            # 计算 home 位姿下的 TCP 距基座的距离作为臂展参考
+            calc_data = mujoco.MjData(model)
+            first_joints = meta.joint_names.get(first_side, [])
+            first_home = arms_cfg.get(first_side, {}).get("home_qpos")
+            if first_home and first_joints:
+                for jn, jv in zip(first_joints, first_home):
+                    jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, jn)
+                    if jid >= 0:
+                        calc_data.qpos[model.jnt_qposadr[jid]] = jv
+            mujoco.mj_forward(model, calc_data)
+            tcp_id = mujoco.mj_name2id(
+                model, mujoco.mjtObj.mjOBJ_SITE, meta.tcp_sites[first_side]
+            )
+            base_id = mujoco.mj_name2id(
+                model, mujoco.mjtObj.mjOBJ_BODY, f"base_{first_side[0]}"
+            )
+            tcp_dist = float(np.linalg.norm(
+                calc_data.site_xpos[tcp_id] - model.body_pos[base_id]
+            ))
+            self._workspace_radius = pct * tcp_dist
+            logger.info(
+                "workspace_radius = %.0f%% of reach %.3fm = %.3fm",
+                pct * 100, tcp_dist, self._workspace_radius,
+            )
+        else:
+            self._workspace_radius = float(ws_cfg)
 
         # 向后兼容：保留第一臂属性
         first_side = next(iter(meta.tcp_sites.keys()))

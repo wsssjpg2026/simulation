@@ -36,7 +36,7 @@ def teleop():
         ([0.2, 0.0, 0.2], [1.0, 0.0, 0.0, 0.0]),
     ])
     source = MockPoseSource(traj)
-    teleop = PikaSenseTeleoperator(source)
+    teleop = PikaSenseTeleoperator(source, position_filter_alpha=1.0)
     teleop.connect()
     return teleop
 
@@ -109,7 +109,7 @@ class TestGetAction:
             grippers=[0.8],
         )
         source = MockPoseSource(traj)
-        teleop = PikaSenseTeleoperator(source)
+        teleop = PikaSenseTeleoperator(source, position_filter_alpha=1.0)
         teleop.connect()
         action = teleop.get_action()
         assert action["gripper"] == pytest.approx(0.8)
@@ -121,7 +121,7 @@ class TestGetAction:
             ([0.172 + 0.05, 0.0, 0.2], [1.0, 0.0, 0.0, 0.0]),
         ])
         source = MockPoseSource(traj)
-        teleop = PikaSenseTeleoperator(source)
+        teleop = PikaSenseTeleoperator(source, position_filter_alpha=1.0)
         teleop.connect()
         teleop.get_action()
         source.advance()
@@ -138,7 +138,7 @@ class TestStep:
             ([0.2, 0.0, 0.2], [1.0, 0.0, 0.0, 0.0]),
         ])
         source = MockPoseSource(traj)
-        teleop = PikaSenseTeleoperator(source)
+        teleop = PikaSenseTeleoperator(source, position_filter_alpha=1.0)
         teleop.connect()
 
         teleop.get_action()  # T_begin = frame 0
@@ -155,7 +155,7 @@ class TestStep:
 
         traj = _make_trajectory([([0.0, 0.0, 0.2], [1.0, 0.0, 0.0, 0.0])])
         source = NoAdvanceSource(traj)
-        teleop = PikaSenseTeleoperator(source)
+        teleop = PikaSenseTeleoperator(source, position_filter_alpha=1.0)
         teleop.connect()
         teleop.step()
         teleop.get_action()  # should not raise
@@ -170,14 +170,14 @@ class TestCheckHealth:
         source = MagicMock()
         source.check_health.return_value = health
 
-        teleop = PikaSenseTeleoperator(source)
+        teleop = PikaSenseTeleoperator(source, position_filter_alpha=1.0)
         assert teleop.check_health() == health
         source.check_health.assert_called_once()
 
     def test_ros_source_returns_health_status(self):
         """ROSPoseSource 覆盖 check_health，返回 HealthStatus。"""
         source = ROSPoseSource(side="left")
-        teleop = PikaSenseTeleoperator(source)
+        teleop = PikaSenseTeleoperator(source, position_filter_alpha=1.0)
         result = teleop.check_health()
         assert isinstance(result, HealthStatus)
 
@@ -187,5 +187,5 @@ class TestCheckHealth:
         N1-new：PoseSource 基类提供默认实现，pika_teleop 直接调用无需 hasattr。
         """
         source = MockPoseSource(_make_trajectory([(np.zeros(3), np.array([1.0, 0, 0, 0]))]))
-        teleop = PikaSenseTeleoperator(source)
+        teleop = PikaSenseTeleoperator(source, position_filter_alpha=1.0)
         assert teleop.check_health() is None

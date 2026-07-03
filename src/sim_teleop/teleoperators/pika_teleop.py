@@ -31,10 +31,12 @@ class PikaSenseTeleoperator:
 
     name = "pika_sense"
 
-    def __init__(self, pose_source: PoseSource):
+    def __init__(self, pose_source: PoseSource, position_filter_alpha: float = 0.2):
         self._pose_source = pose_source
         self._connected = False
         self._T_begin: np.ndarray | None = None
+        self._filter_alpha = position_filter_alpha
+        self._smoothed_pos: np.ndarray | None = None
 
     @property
     def action_features(self) -> dict:
@@ -85,20 +87,28 @@ class PikaSenseTeleoperator:
     def reset_reference(self) -> None:
         """锁定当前位姿为基准 T_begin（episode 开始时调用）。"""
         pos, rot = self._pose_source.get_latest_pose()
+        self._smoothed_pos = pos.copy()
         self._T_begin = quat_to_matrix(pos, rot)
         logger.debug("T_begin locked at pos=%s", pos)
 
     def get_action(self) -> dict:
         """计算并返回世界坐标系增量 + gripper。
 
-        delta_pos 为世界坐标系下的位移（T_end_pos - T_begin_pos），
-        使 SimRobot 能直接在世界坐标系中映射：手向前→臂向前。
+        delta_pos 为世界坐标系下的位移（T_end_pos - T_begin_pos）。
+        位置经低通滤波平滑 Pika 噪声后再计算增量。
         第一次调用时自动锁定 T_begin。
         """
         if self._T_begin is None:
             self.reset_reference()
 
         pos, rot = self._pose_source.get_latest_pose()
+
+        # 低通滤波：平滑 Pika 定位噪声（volatility 可达 20cm+）
+        if self._smoothed_pos is not None:
+            a = self._filter_alpha
+            pos = a * pos + (1.0 - a) * self._smoothed_pos
+        self._smoothed_pos = pos.copy()
+
         T_end = quat_to_matrix(pos, rot)
 
         # 世界坐标系位移（直观方向映射）

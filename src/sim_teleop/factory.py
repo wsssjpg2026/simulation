@@ -72,9 +72,10 @@ def build_teleop(
     sides = _get_arm_sides(config)
 
     teleops: dict[str, PikaSenseTeleoperator] = {}
+    position_filter_alpha = float(config.get("robot", {}).get("position_filter_alpha", 0.2))
     for side in sides:
         source = _build_pose_source(pose_source_type, side)
-        teleops[side] = PikaSenseTeleoperator(source)
+        teleops[side] = PikaSenseTeleoperator(source, position_filter_alpha=position_filter_alpha)
 
     if len(teleops) == 1:
         return next(iter(teleops.values()))

@@ -453,7 +453,7 @@ def test_teleoperator_works_with_ros_source():
         )
 
         # Teleop.connect() 委托给 pose_source.connect()，走真实 ROS connect 路径
-        teleop = PikaSenseTeleoperator(source)
+        teleop = PikaSenseTeleoperator(source, position_filter_alpha=1.0)
         teleop.connect()
 
     # 第一次 get_action 锁定 T_begin，ΔT 应≈I
