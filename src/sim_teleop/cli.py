@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -193,6 +194,56 @@ def _run_pipeline(cfg: RecordConfig) -> None:
         robot.disconnect()
 
 
+class _StdinRecenterWatcher:
+    """监听 stdin 的 re-center 按键（守护线程），线程安全标志。
+
+    用户在终端按回车 → 置标志 → _teleop_loop 主循环 consume() 后重新锁定
+    T_begin（pika）+ T_zero（机械臂）于当前位姿，使当前状态成为新中立位。
+
+    无第三方依赖：用 select 非阻塞轮询 sys.stdin。viewer 抢焦点时可能收不到
+    按键（已知限制）；headless（viewer 起不来）时终端保留焦点，可用。
+    stdin 不可选（如被 conda run 关闭）时监听线程自动退出，不影响遥操。
+    """
+
+    def __init__(self, poll_interval: float = 0.2):
+        self._event = threading.Event()
+        self._poll_interval = poll_interval
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        """启动守护线程轮询 stdin。"""
+        import select
+
+        def _watch() -> None:
+            while True:
+                try:
+                    ready, _, _ = select.select(
+                        [sys.stdin], [], [], self._poll_interval
+                    )
+                    if ready:
+                        sys.stdin.readline()
+                        self._event.set()
+                except (OSError, ValueError):
+                    # stdin 关闭或不可选 → 退出监听（不影响遥操）
+                    break
+                except Exception:  # noqa: BLE001 - 监听线程不得拖垮遥操
+                    break
+
+        self._thread = threading.Thread(target=_watch, daemon=True)
+        self._thread.start()
+
+    def request(self) -> None:
+        """直接触发一次 re-center 请求（测试用）。"""
+        self._event.set()
+
+    def consume(self) -> bool:
+        """主循环调用：若有待处理请求返回 True 并清标志，否则 False。"""
+        if self._event.is_set():
+            self._event.clear()
+            return True
+        return False
+
+
 def _teleop_loop(
     robot, teleop, viewer_ctx: "_ViewerContext", cfg: RecordConfig
 ) -> None:
@@ -200,6 +251,9 @@ def _teleop_loop(
 
     启动前先 robot.reset() 归位到 home_qpos（避免从 qpos0 奇异点出发），
     再按控制帧率循环 step → get_action → send_action，直到 viewer 窗口关闭。
+
+    在终端按回车可 re-center：重新锁定 T_begin + T_zero 于当前位姿，
+    使"当前 pika 位姿 ↔ 当前机械臂位姿"成为新中立位，便于用户建立控制映射。
     """
     import time
 
@@ -207,9 +261,20 @@ def _teleop_loop(
     robot.reset()
     teleop.reset_reference()
 
+    recenter = _StdinRecenterWatcher()
+    recenter.start()
+    logger.info(
+        "Re-center: 在此终端按回车 → 以当前位姿重新锁定中立位 "
+        "(T_begin + T_zero)"
+    )
+
     frame_dt = 1.0 / cfg.fps
     logger.info("Teleop loop started (close viewer window to exit)")
     while viewer_ctx.is_running():
+        if recenter.consume():
+            teleop.reset_reference()
+            robot.reset_reference()
+            logger.info("Re-centered: T_begin + T_zero re-locked at current pose")
         teleop.step()
         action = teleop.get_action()
         robot.send_action(action)

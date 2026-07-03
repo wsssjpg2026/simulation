@@ -18,6 +18,7 @@ from sim_teleop.cli import (
     _main,
     _parse_module_levels,
     _parse_record_config,
+    _StdinRecenterWatcher,
     record,
     record_entry,
     teleoperate,
@@ -202,3 +203,27 @@ class TestParseRecordConfig:
     def test_confirm_flag(self):
         cfg = _parse_record_config(["--confirm"])
         assert cfg.confirm is True
+
+
+# ── re-center watcher ────────────────────────────────────────────
+
+
+class TestStdinRecenterWatcher:
+    """re-center 标志逻辑（不测 start() 的 stdin I/O）。"""
+
+    def test_no_request_returns_false(self):
+        w = _StdinRecenterWatcher()
+        assert w.consume() is False
+
+    def test_request_then_consume_once(self):
+        w = _StdinRecenterWatcher()
+        w.request()
+        assert w.consume() is True
+        assert w.consume() is False  # 已清，不重复触发
+
+    def test_multiple_requests_coalesce_to_one_consume(self):
+        w = _StdinRecenterWatcher()
+        w.request()
+        w.request()  # 多次按键合并为一次
+        assert w.consume() is True
+        assert w.consume() is False
