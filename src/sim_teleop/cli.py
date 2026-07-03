@@ -310,7 +310,20 @@ def _teleop_loop(
         if recenter.consume():
             teleop.reset_reference()
             robot.reset_reference()
-            logger.info("Re-centered: T_begin + T_zero re-locked at current pose")
+            # 把臂末端朝向对齐到 pika 当前朝向（r_adjust @ R_pika），让肉眼上
+            # 机械臂与 pika 同向；之后增量旋转从此处跟动。
+            get_rots = getattr(teleop, "get_latest_rotations", None)
+            if get_rots is not None:
+                try:
+                    robot.align_reference_orientations_to_pika(get_rots())
+                    logger.info(
+                        "Re-centered: T_begin + T_zero re-locked; "
+                        "臂末端朝向已对齐 pika"
+                    )
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("朝向对齐失败（仅重锁基准）: %s", e)
+            else:
+                logger.info("Re-centered: T_begin + T_zero re-locked at current pose")
         teleop.step()
         action = teleop.get_action()
         robot.send_action(action)

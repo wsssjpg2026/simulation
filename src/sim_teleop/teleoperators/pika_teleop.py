@@ -101,6 +101,11 @@ class PikaSenseTeleoperator:
     def check_health(self) -> HealthStatus | None:
         return self._pose_source.check_health()
 
+    def get_latest_rotation(self) -> np.ndarray:
+        """返回当前 pika 绝对旋转 [w,x,y,z]（re-center 朝向对齐用）。"""
+        _, rot = self._pose_source.get_latest_pose()
+        return rot
+
     def disconnect(self) -> None:
         self._pose_source.disconnect()
         self._connected = False

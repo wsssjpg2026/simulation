@@ -77,6 +77,10 @@ class MultiHandTeleoperator:
             teleop.reset_reference()
             logger.debug("MultiHand T_begin [%s] locked", side)
 
+    def get_latest_rotations(self) -> dict:
+        """返回各手当前 pika 绝对旋转 {side: [w,x,y,z]}（re-center 朝向对齐用）。"""
+        return {side: t.get_latest_rotation() for side, t in self._teleops.items()}
+
     def get_action(self) -> dict:
         """返回按臂分组的组合 action。
 

@@ -1,0 +1,89 @@
+"""回归测试：re-center 朝向对齐 — 臂 T_zero.R = r_adjust @ R_pika。
+
+re-center 时把各臂 T_zero 的朝向覆盖为 r_adjust @ R_pika，使机械臂末端朝向
+肉眼上与 pika 同向（R_pika 是 tracker 在 base_link 的朝向，r_adjust 把
+base_link 旋到 MuJoCo world，故 r_adjust @ R_pika = tracker 在 MuJoCo 的朝向）。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+from sim_teleop.robots.sim_robot import SimRobot
+
+TEST_ARM_XML = str(Path(__file__).parent.parent / "assets" / "test_arm_6dof.xml")
+
+
+def _dual_config():
+    return {
+        "robot": {
+            "mjcf_path": TEST_ARM_XML,
+            "mode": "dual",
+            "dual_arm_layout": {
+                "left": {"pos": [-0.3, 0.3, 0.0]},
+                "right": {"pos": [-0.3, -0.3, 0.0]},
+            },
+            "arms": {
+                "left": {
+                    "ee_body": "hand",
+                    "joints": ["joint1_l", "joint2_l", "joint3_l",
+                               "joint4_l", "joint5_l", "joint6_l"],
+                    "r_adjust": [0.0, 0.0, np.pi / 2],
+                },
+                "right": {
+                    "ee_body": "hand",
+                    "joints": ["joint1_r", "joint2_r", "joint3_r",
+                               "joint4_r", "joint5_r", "joint6_r"],
+                    "r_adjust": [0.0, 0.0, np.pi / 2],
+                },
+            },
+            "reset": {
+                "type": "smooth_home",
+                "duration_s": 0.1,
+                "home_qpos": {"left": [0.0] * 6, "right": [0.0] * 6},
+            },
+        },
+        "scene": {},
+    }
+
+
+def test_align_sets_tzero_rotation_to_r_adjust_times_pika():
+    robot = SimRobot(scene_config=_dual_config())
+    robot.connect()
+    try:
+        robot.reset(duration_s=0.1)
+        ch = robot._arms["left"]
+        r_adj = ch.r_adjust[:3, :3]
+
+        # pika 绕 z 转 30°（[w,x,y,z]）
+        ang = np.radians(30)
+        pika_quat = np.array([np.cos(ang / 2), 0, 0, np.sin(ang / 2)])
+        r_pika_flat = np.zeros(9)
+        mujoco.mju_quat2Mat(r_pika_flat, pika_quat)
+        r_pika = r_pika_flat.reshape(3, 3)
+
+        robot.align_reference_orientations_to_pika({"left": pika_quat})
+
+        np.testing.assert_allclose(
+            ch.T_zero[:3, :3], r_adj @ r_pika, atol=1e-9,
+            err_msg="T_zero.R should equal r_adjust @ R_pika after align",
+        )
+    finally:
+        robot.disconnect()
+
+
+def test_align_skips_missing_side():
+    """未提供的 side 不应崩溃。"""
+    robot = SimRobot(scene_config=_dual_config())
+    robot.connect()
+    try:
+        robot.reset(duration_s=0.1)
+        before = robot._arms["left"].T_zero[:3, :3].copy()
+        robot.align_reference_orientations_to_pika({"right": np.array([1, 0, 0, 0])})
+        # left 未提供 → 不变
+        np.testing.assert_allclose(robot._arms["left"].T_zero[:3, :3], before)
+    finally:
+        robot.disconnect()

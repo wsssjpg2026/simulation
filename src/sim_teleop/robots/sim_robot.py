@@ -611,6 +611,26 @@ class SimRobot:
             channel.T_zero = T_zero
             logger.debug("T_zero [%s] locked at pos=%s", channel.side, T_zero[:3, 3])
 
+    def align_reference_orientations_to_pika(self, pika_rotations: dict) -> None:
+        """把各臂 T_zero 朝向覆盖为 r_adjust @ R_pika（re-center 时让臂匹配 pika 朝向）。
+
+        R_pika 是 tracker 在 base_link 中的朝向；r_adjust 将 base_link 旋转到
+        MuJoCo world，故 r_adjust @ R_pika = tracker 在 MuJoCo 中的朝向。re-center
+        后立即 target_R = T_zero.R（delta=I），臂 IK 到该朝向，肉眼上与 pika 对齐。
+
+        Args:
+            pika_rotations: {side: quat[w,x,y,z]}，来自 MultiHand.get_latest_rotations
+        """
+        for side, quat in pika_rotations.items():
+            channel = self._arms.get(side)
+            if channel is None or channel.T_zero is None:
+                continue
+            r_pika_flat = np.zeros(9)
+            mujoco.mju_quat2Mat(r_pika_flat, np.asarray(quat))
+            r_pika = r_pika_flat.reshape(3, 3)
+            channel.T_zero[:3, :3] = channel.r_adjust[:3, :3] @ r_pika
+            logger.debug("T_zero.R [%s] aligned to pika orientation", side)
+
     def reset(self, duration_s: float | None = None) -> None:
         """Episode 间重置：所有臂平滑归位 + 物体回到初始位置 + 重锁 T_zero。
 
