@@ -152,7 +152,7 @@ class TFPoseSource(PoseSource):
 
         try:
             tf_msg = self._buffer.lookup_transform(
-                self._parent_frame, self._child_frame
+                self._parent_frame, self._child_frame, rospy.Time(0)
             )
         except Exception as e:  # tf2 LookupException/ExtrapolationException 等
             # TF 瞬时中断：若有上一帧则返回（保持控制循环稳定），否则报错

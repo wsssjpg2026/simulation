@@ -113,6 +113,9 @@ def test_get_latest_pose_extracts_position_and_quaternion_wxyz():
     args = buffer.lookup_transform.call_args.args
     assert args[0] == "base_link"
     assert args[1] == "LHR-AD79F9D0"
+    # tf2 Buffer.lookup_transform 真实签名要求第 3 个参数 time（Time(0)=最新）；
+    # mock 不强制签名，故显式断言参数个数，防止再次遗漏 time 参数。
+    assert len(args) == 3, f"lookup_transform must pass a time arg, got {len(args)}"
 
 
 def test_get_latest_pose_raises_when_no_buffer():
