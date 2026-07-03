@@ -131,3 +131,56 @@ def test_align_spacing_noop_for_single_arm():
         np.testing.assert_allclose(robot._arms["left"].T_zero[1, 3], before_l)
     finally:
         robot.disconnect()
+
+
+def _tcp_x(robot, side="left"):
+    ch = robot._arms[side]
+    data = mujoco.MjData(robot._sim_thread.model)
+    snap = robot._sim_thread.get_snapshot()
+    data.qpos[:] = snap.qpos
+    mujoco.mj_forward(robot._sim_thread.model, data)
+    return float(data.site_xpos[ch.site_id][0])
+
+
+def test_recenter_clears_smoothing_so_arm_moves_to_new_tzero():
+    """re-center 改了 T_zero 后，臂必须能移到新 T_zero（不能被死区锁在旧目标）。
+
+    Bug: send_action 死区在 delta<deadband 且 smoothed_qpos 非空时直接复用上一帧
+    目标。re-center 改 T_zero 后 pika 静止 → delta≈0 → 死区锁住旧目标 → 臂不动。
+    Fix: re-center 后 reset_smoothing() 清掉 smoothed_qpos，强制下一帧重算到新 T_zero。
+    """
+    import time
+
+    robot = SimRobot(scene_config=_dual_config())
+    robot.connect()
+    try:
+        robot.reset(duration_s=0.2)
+        ch = robot._arms["left"]
+        ident = {"delta_pos": np.zeros(3), "delta_quat": np.array([1.0, 0, 0, 0]), "gripper": 0.5}
+        action = {"left": ident, "right": ident}
+
+        # 跑几帧建立 smoothed_qpos（模拟遥操运行中）
+        for _ in range(5):
+            robot.send_action(action)
+            time.sleep(0.02)
+        assert ch.smoothed_qpos is not None  # 前提：平滑状态已建立
+
+        tcp0 = _tcp_x(robot)
+        # 模拟 re-center：把 T_zero.pos 沿 x 推 5cm（对齐后的新目标）
+        ch.T_zero[0, 3] += 0.05
+        # 【修复点】清掉平滑状态，否则死区锁住旧目标
+        robot.reset_smoothing()
+        assert ch.smoothed_qpos is None
+
+        # pika 静止（delta=0 < deadband），连发若干帧让仿真驱动臂
+        for _ in range(15):
+            robot.send_action(action)
+            time.sleep(0.02)
+
+        tcp1 = _tcp_x(robot)
+        # 臂应朝新 T_zero 移动（x 明显变化），而非被死区锁死
+        assert abs(tcp1 - tcp0) > 0.01, (
+            f"re-center 后臂未移动到新 T_zero（死区锁死）：tcp0={tcp0:.4f} tcp1={tcp1:.4f}"
+        )
+    finally:
+        robot.disconnect()

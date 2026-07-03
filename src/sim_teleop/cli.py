@@ -322,6 +322,8 @@ def _teleop_loop(
                     robot.align_reference_spacing_to_pika(
                         {s: p for s, (p, _r) in poses.items()}
                     )
+                    # 清除平滑状态：否则死区会锁住旧目标，新 T_zero 不生效
+                    robot.reset_smoothing()
                     logger.info(
                         "Re-centered: T_begin + T_zero re-locked; "
                         "臂朝向 + 两臂 y 间距已对齐 pika"

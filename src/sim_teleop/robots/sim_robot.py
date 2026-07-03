@@ -658,6 +658,17 @@ class SimRobot:
             arms["right"].T_zero[1, 3] = -d / 2.0
         logger.debug("TCP y-spacing aligned to pika: ±%.3f m", d / 2.0)
 
+    def reset_smoothing(self) -> None:
+        """清除所有臂的平滑状态（re-center 后调用）。
+
+        send_action 的死区在 ``delta_pos < deadband 且 smoothed_qpos 非空`` 时直接
+        复用上一帧目标。re-center 改了 T_zero 后 pika 通常静止（delta≈0），若不清
+        smoothed_qpos，死区会把臂锁在旧目标、新 T_zero 不生效（"re-center 没反应"）。
+        清掉后下一帧强制走 IK 重算到新 T_zero。
+        """
+        for channel in self._arms.values():
+            channel.smoothed_qpos = None
+
     def reset(self, duration_s: float | None = None) -> None:
         """Episode 间重置：所有臂平滑归位 + 物体回到初始位置 + 重锁 T_zero。
 
