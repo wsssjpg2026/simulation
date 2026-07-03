@@ -106,6 +106,10 @@ class PikaSenseTeleoperator:
         _, rot = self._pose_source.get_latest_pose()
         return rot
 
+    def get_latest_pose(self) -> tuple[np.ndarray, np.ndarray]:
+        """返回当前 pika 绝对位姿 (position[3], rotation[w,x,y,z])（re-center 对齐用）。"""
+        return self._pose_source.get_latest_pose()
+
     def disconnect(self) -> None:
         self._pose_source.disconnect()
         self._connected = False

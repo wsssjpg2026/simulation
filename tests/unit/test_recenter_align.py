@@ -87,3 +87,47 @@ def test_align_skips_missing_side():
         np.testing.assert_allclose(robot._arms["left"].T_zero[:3, :3], before)
     finally:
         robot.disconnect()
+
+
+def test_align_spacing_matches_pika_y_spacing_symmetric():
+    """两臂 TCP.y 对称匹配 pika 的 y 间距（关于 y=0）。"""
+    robot = SimRobot(scene_config=_dual_config())
+    robot.connect()
+    try:
+        robot.reset(duration_s=0.1)
+        r_adj = robot._arms["left"].r_adjust[:3, :3]
+
+        # 构造 pika 位置：base_link 中两 pika 的 y 间距映射后为 0.4m
+        # r_adj=Rz(90°)：base_link -y → mujoco +x，base_link +x → mujoco +y。
+        # 要让 mujoco y 间距=0.4，取 base_link x 间距=0.4（因 +x→+y）。
+        pika_left = np.array([0.0, 0.0, 0.0])
+        pika_right = np.array([0.4, 0.0, 0.0])  # base_link +x 0.4 → mujoco +y 0.4
+        s_mujoco = r_adj @ (pika_right - pika_left)
+        expected_d = abs(float(s_mujoco[1]))
+
+        robot.align_reference_spacing_to_pika(
+            {"left": pika_left, "right": pika_right}
+        )
+
+        ly = robot._arms["left"].T_zero[1, 3]
+        ry = robot._arms["right"].T_zero[1, 3]
+        np.testing.assert_allclose(ly, +expected_d / 2, atol=1e-9)
+        np.testing.assert_allclose(ry, -expected_d / 2, atol=1e-9)
+        # 对称：ly == -ry
+        np.testing.assert_allclose(ly, -ry, atol=1e-9)
+    finally:
+        robot.disconnect()
+
+
+def test_align_spacing_noop_for_single_arm():
+    """非双臂（缺 left/right）时不应崩溃也不改动。"""
+    robot = SimRobot(scene_config=_dual_config())
+    robot.connect()
+    try:
+        robot.reset(duration_s=0.1)
+        before_l = robot._arms["left"].T_zero[1, 3]
+        # 只提供 left → 缺 right → 不对齐
+        robot.align_reference_spacing_to_pika({"left": np.array([0, 0, 0])})
+        np.testing.assert_allclose(robot._arms["left"].T_zero[1, 3], before_l)
+    finally:
+        robot.disconnect()

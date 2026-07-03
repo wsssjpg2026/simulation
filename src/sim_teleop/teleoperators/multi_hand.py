@@ -81,6 +81,10 @@ class MultiHandTeleoperator:
         """返回各手当前 pika 绝对旋转 {side: [w,x,y,z]}（re-center 朝向对齐用）。"""
         return {side: t.get_latest_rotation() for side, t in self._teleops.items()}
 
+    def get_latest_poses(self) -> dict:
+        """返回各手当前 pika 绝对位姿 {side: (pos[3], rot[w,x,y,z])}（re-center 对齐用）。"""
+        return {side: t.get_latest_pose() for side, t in self._teleops.items()}
+
     def get_action(self) -> dict:
         """返回按臂分组的组合 action。
 

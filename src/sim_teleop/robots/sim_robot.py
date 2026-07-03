@@ -631,6 +631,33 @@ class SimRobot:
             channel.T_zero[:3, :3] = channel.r_adjust[:3, :3] @ r_pika
             logger.debug("T_zero.R [%s] aligned to pika orientation", side)
 
+    def align_reference_spacing_to_pika(self, pika_positions: dict) -> None:
+        """让两臂 TCP 的 y 间距（关于 y=0 中线对称）匹配 pika 的 y 间距。
+
+        pika 间距向量 (right-left) 经 r_adjust 映射到 MuJoCo 后取 y 分量 d；
+        左臂 TCP.y = +d/2、右臂 TCP.y = -d/2（x/z 保持当前）。这样两夹爪的左右
+        跨距与双手一致——home 默认 ~0.6m 比双手宽，缩到双手间距后才能夹爪间递物。
+
+        Args:
+            pika_positions: {side: position[3]}（base_link 坐标）
+        """
+        arms = self._arms
+        if "left" not in arms or "right" not in arms:
+            return  # 非双臂，无需对齐间距
+        if "left" not in pika_positions or "right" not in pika_positions:
+            return
+        r_adj = arms["left"].r_adjust[:3, :3]  # 两臂 r_adjust 相同
+        s_base = np.asarray(pika_positions["right"]) - np.asarray(
+            pika_positions["left"]
+        )
+        s_mujoco = r_adj @ s_base
+        d = abs(float(s_mujoco[1]))  # y 跨距（取绝对值，对称分配）
+        if arms["left"].T_zero is not None:
+            arms["left"].T_zero[1, 3] = +d / 2.0
+        if arms["right"].T_zero is not None:
+            arms["right"].T_zero[1, 3] = -d / 2.0
+        logger.debug("TCP y-spacing aligned to pika: ±%.3f m", d / 2.0)
+
     def reset(self, duration_s: float | None = None) -> None:
         """Episode 间重置：所有臂平滑归位 + 物体回到初始位置 + 重锁 T_zero。
 

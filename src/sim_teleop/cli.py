@@ -310,18 +310,24 @@ def _teleop_loop(
         if recenter.consume():
             teleop.reset_reference()
             robot.reset_reference()
-            # 把臂末端朝向对齐到 pika 当前朝向（r_adjust @ R_pika），让肉眼上
-            # 机械臂与 pika 同向；之后增量旋转从此处跟动。
-            get_rots = getattr(teleop, "get_latest_rotations", None)
-            if get_rots is not None:
+            # 把臂末端对齐到 pika：(1) 朝向 = r_adjust@R_pika；(2) 两臂 y 间距
+            # 对称匹配 pika y 间距（便于夹爪间递物）。之后增量运动从此处跟动。
+            get_poses = getattr(teleop, "get_latest_poses", None)
+            if get_poses is not None:
                 try:
-                    robot.align_reference_orientations_to_pika(get_rots())
+                    poses = get_poses()
+                    robot.align_reference_orientations_to_pika(
+                        {s: r for s, (_p, r) in poses.items()}
+                    )
+                    robot.align_reference_spacing_to_pika(
+                        {s: p for s, (p, _r) in poses.items()}
+                    )
                     logger.info(
                         "Re-centered: T_begin + T_zero re-locked; "
-                        "臂末端朝向已对齐 pika"
+                        "臂朝向 + 两臂 y 间距已对齐 pika"
                     )
                 except Exception as e:  # noqa: BLE001
-                    logger.warning("朝向对齐失败（仅重锁基准）: %s", e)
+                    logger.warning("对齐失败（仅重锁基准）: %s", e)
             else:
                 logger.info("Re-centered: T_begin + T_zero re-locked at current pose")
         teleop.step()
