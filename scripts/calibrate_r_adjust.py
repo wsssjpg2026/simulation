@@ -5,20 +5,24 @@
 调的、且从未拿真机验证过。改用 get_code（纯光学 /tf）后，base_link 的轴朝向
 不同，导致"推前→臂左"。本脚本通过 3 个正交运动捕获 base_link 增量，算出把
    base_link 前/左/上  →  MuJoCo +x/+y/+z
-的 R_adjust（输出 [roll, pitch, yaw]，可直接粘进 configs/...yaml）。
+的 R_adjust（[roll, pitch, yaw]），并**自动写回** configs/...yaml（保留注释、
+备份 .bak）。
 
 用法（需先启动 start_pika_sim.sh，get_code 在发 /tf）：
     conda activate mujoco
-    python scripts/calibrate_r_adjust.py            # 默认左手 (pika_L_code)
+    python scripts/calibrate_r_adjust.py            # 默认左手 (pika_L_code)，写默认 config
     python scripts/calibrate_r_adjust.py right      # 右手
+    python scripts/calibrate_r_adjust.py --config PATH  # 自定义 config
 
 流程：每个方向都"在起点静止按回车 → 做动作后静止按回车"，脚本取两帧位移差。
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
+from pathlib import Path
 
 import numpy as np
 
@@ -29,10 +33,12 @@ except ImportError as e:  # pragma: no cover
     print(f"需要 ROS 环境: {e}", file=sys.stderr)
     sys.exit(1)
 
+from sim_teleop.calibration import write_r_adjust  # noqa: E402
 from sim_teleop.math.transforms import _mat_to_rpy, pose_to_matrix  # noqa: E402
 
 _PARENT = "base_link"
 _ENV_VAR = {"left": "pika_L_code", "right": "pika_R_code"}
+_DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "configs" / "jaka_dual_table.yaml"
 
 
 def _get_pos(buffer: tf2_ros.Buffer, child: str) -> np.ndarray:
@@ -68,13 +74,20 @@ def _orthonormalize(d_fwd: np.ndarray, d_left: np.ndarray, d_up: np.ndarray) -> 
 
 
 def main() -> None:
-    side = sys.argv[1] if len(sys.argv) > 1 else "left"
-    if side not in _ENV_VAR:
-        print(f"side 必须是 left/right，得到 {side!r}", file=sys.stderr)
-        sys.exit(1)
+    parser = argparse.ArgumentParser(description="R_adjust 标定 + 写回 config")
+    parser.add_argument("side", nargs="?", default="left", choices=["left", "right"])
+    parser.add_argument("--config", default=str(_DEFAULT_CONFIG),
+                        help=f"目标 config 路径（默认 {_DEFAULT_CONFIG}）")
+    args = parser.parse_args()
+
+    side = args.side
     child = os.environ.get(_ENV_VAR[side])
     if not child:
         print(f"未设置环境变量 {_ENV_VAR[side]}（tracker 序列号）", file=sys.stderr)
+        sys.exit(1)
+    config_path = Path(args.config)
+    if not config_path.exists():
+        print(f"配置文件不存在: {config_path}", file=sys.stderr)
         sys.exit(1)
 
     rospy.init_node("calibrate_r_adjust", anonymous=True)
@@ -116,8 +129,11 @@ def main() -> None:
     print(f"R_adjust @ 前  = {R_adjust @ d_fwd}   (期望 +x)")
     print(f"R_adjust @ 左  = {R_adjust @ d_left}  (期望 +y)")
     print(f"R_adjust @ 上  = {R_adjust @ d_up}    (期望 +z)")
-    print("\n把上面 r_adjust 那行粘进 configs/jaka_dual_table.yaml 的 "
-          "robot.arms.{side}.r_adjust（左右若对称可都用）。")
+
+    # ── 写回 config（保留注释，备份 .bak）──
+    print(f"\n写入 {config_path}（备份 {config_path.name}.bak）...")
+    write_r_adjust(config_path, rpy)
+    print("完成。现在可运行 run_teleop.sh（会读取新的 r_adjust）。")
 
 
 if __name__ == "__main__":
