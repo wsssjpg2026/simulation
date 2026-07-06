@@ -7,3 +7,14 @@
 5. pika sense的位姿数据通过rostopic发送,具体参考 ~/pika_ros$ roslaunch pika_locator get_code.launch
 6. 项目使用 TDD 开发, 测试在 tests/ 目录下, 运行: conda activate mujoco && pytest tests/
 7. rospy 在 conda mujoco 环境中可用, 需先 pip install rospkg
+
+## Agent skills
+
+### Issue tracker
+本地 markdown:issue 在 `docs/issues/NNN-<slug>.md`,PRD 在 `docs/prd.md`。无外部 PR 三角化。见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+5 个规范状态用默认字符串,记在 issue 文件的 `Status:` 行。见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+单 context:根目录 `CONTEXT.md` + `docs/adr/`。见 `docs/agents/domain.md`。
