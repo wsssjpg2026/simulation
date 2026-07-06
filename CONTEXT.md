@@ -7,16 +7,19 @@ Pika Sense 输出的六自由度位姿数据（xyz 位置 + 旋转），以 `geo
 坐标系：x 轴朝前，y 轴朝左，z 轴朝上。位于夹爪中心。
 
 ### 增量式控制 (Incremental Control)
-Pika 遥操的核心策略。不直接使用 Pika 的绝对位姿，而是计算相对增量后应用到机械臂初始位姿上。
-核心公式（数学拆解后）：`Result = T_zero * inv(R_adjust) * Scale(ΔT_pika, s) * R_adjust`
-- `ΔT_pika = inv(T_begin_pika) * T_end_pika`：人手相对运动（Teleoperator 计算）
-- `T_zero`：机械臂末端初始位姿（SimRobot 通过 FK 获取）
-- `R_adjust`：Pika 坐标系 → 机械臂末端坐标系的对齐旋转（Robot 配置）
+Pika 遥操的核心策略。不直接使用 Pika 的绝对位姿，而是计算相对增量后应用到机械臂初始位姿上。沿数学边界拆分（ADR-0002）：Teleop 输出机械臂无关增量，Robot 持有 T_zero/R_adjust/scale。
+
+当前公式（平移为世界系差值，ADR-0006 取代 ADR-0002 的平移部分）：
+- `delta_pos = T_end.pos − T_begin.pos`：**世界系**平移差（Teleoperator 计算，数据直通无滤波）
+- `delta_R = compute_delta(T_begin, T_end).R`：相对旋转（与参考系原点无关）
+- Robot 侧：`target_pos = T_zero.pos + s * (R_adjust @ delta_pos)`，`target_R = T_zero.R @ (R_adjust @ delta_R @ R_adjustᵀ)`
+- `T_begin`：遥操开始 / re-center 时锁定的 Pika 基准位姿（Teleoperator 持有）
+- `T_zero`：机械臂末端基准位姿（SimRobot 通过 FK 获取，reset_reference 时锁定）
+- `R_adjust`：Pika base_link 坐标系 → MuJoCo world 的对齐旋转（Robot 配置，需按数据源标定，见 R_adjust 标定）
 - `s`：运动缩放因子（默认 1.0）
-- `Result`：机械臂当前应达到的目标笛卡尔位姿
 
 ### 坐标系对齐 (Coordinate Alignment)
-通过一个调整矩阵 R_adjust，将 Pika Sense 坐标系 (x前/y左/z上) 旋转到与机械臂末端坐标系一致。
+通过一个调整旋转矩阵 R_adjust，把 Pika 数据源的 base_link 坐标系（x前/y左/z上）旋转到与 MuJoCo world 坐标系一致。R_adjust 取决于数据源（get_code 的 base_link 锚定在基站物理安装上），故切数据源需重标（见 R_adjust 标定）。
 
 ### pika_sdk (agx-pypika)
 松灵提供的纯 Python SDK（无 ROS 依赖）。直连 USB 串口 + pysurvive 库获取位姿。
@@ -28,16 +31,37 @@ Pika 遥操的核心策略。不直接使用 Pika 的绝对位姿，而是计算
 
 ### PoseSource
 位姿数据源抽象接口。可插拔设计，支持 pika_sdk 直连和 ROS topic 两种数据通路。
-- `ROSPoseSource`：订阅 ROS topic（/pika_pose_l/r + /gripper_l/r/data）— pika_double_locator（含 IMU 融合，噪声大）
-- `TFPoseSource`：读 ROS /tf（base_link→tracker 序列号）+ /gripper_l/r/data — get_code 纯光学追踪（无 IMU 融合，稳定），**推荐默认**
+- `TFPoseSource`：读 ROS /tf（base_link→tracker 序列号）+ /gripper_l/r/data — get_code 纯光学追踪（无 IMU 融合，坐标系稳定），**默认数据源**（ADR-0007）
+- `ROSPoseSource`：订阅 ROS topic（/pika_pose_l/r + /gripper_l/r/data）— pika_double_locator（含 IMU 融合，基站几何受限时噪声大），回退用
 - `SDKPoseSource`：pika_sdk 直连（pysurvive + pyserial，零 ROS 依赖）— 后续
 - `MockPoseSource`：测试用，回放预录位姿序列
 - 统一接口：`get_latest_pose() -> (position[3], rotation[4])`, `get_latest_gripper() -> float`
 
+### PoseMonitor
+位姿数据质量监控器（数据源无关，`pose/monitor.py`）。记录每帧帧间跳变指标（pos_jump、rot_jump、accurate），每 log_interval 帧输出一次汇总日志（平均/最大/p95 跳变、accurate 占比、实际频率）。最初随 ROSPoseSource 引入，因 TFPoseSource 同样需要而提取为独立模块。
+
+### 纯遥操路径 (Pure Teleop Path)
+`sim-teleop-teleoperate` CLI 命令对应的不录制路径（ADR-0008）。启动 MuJoCo 被动 viewer 实时观察双臂跟随，但不建数据集、不开键盘 EventTrigger。用于上线硬件后先把映射（方向/缩放/R_adjust/对齐）调对，再切 `record` 采集。退出靠关闭 viewer 窗口。`scripts/run_teleop.sh` 是其 wrapper（须 `conda run --no-capture-output` 以转发 stdin/stdout）。
+
 ### SimRobot (Robot)
 MuJoCo 仿真被控端。后台线程持续物理步进 + 同步渲染所有相机。
-- `send_action(ΔT_pika)`：内部做 Result 计算 + IK → 设 ctrl → 步进 → 返回关节角度
+- `send_action(ΔT)`：内部做 Result 计算（ADR-0006）+ 控制稳定性分层（ADR-0009）+ IK → 设 ctrl → 步进 → 返回关节角度
 - `get_observation()`：从原子快照读取关节角度 + 图像（保证时间同步）
+- `reset_reference()`：锁定各臂当前 TCP 位姿为 T_zero
+- `align_reference_orientations_to_pika` / `align_reference_spacing_to_pika` / `reset_smoothing`：re-center 坐标对齐（见 Re-center）
+- `reset(duration_s)`：episode 间重置——smooth_home 类型按仿真频率插值归位到弯曲 home_qpos + 物体写回初始位姿
+
+### Re-center (重锁中立位)
+遥操运行中把"当前 pika 位姿 ↔ 当前机械臂位姿"重设为新中立位（ADR-0010）。一次触发做四件事：(1) 重锁 T_begin + T_zero；(2) 朝向 snap 到 `r_adjust @ R_pika`；(3) 两臂 TCP y 间距对称匹配 pika 双手间距；(4) 清平滑状态（绕开死区锁死）。触发通道：ROS topic `/sim_teleop/recenter`（`std_msgs/Empty`，稳定）+ stdin 回车（尽力而为）。`scripts/recenter.sh` 发该 topic。
+
+### 控制稳定性分层防御 (Control Stability Layers)
+防 IK 发散冻结的六层独立防御（ADR-0009），任一层兜底都能避免"臂完全冻结"：弯曲 home 位（避 qpos0 奇异点）→ 接触排除复制（防相邻 link 网格穿透锁死关节）→ 工作空间钳制（`workspace_radius`，支持臂展百分比）→ 关节限位钳制 → IK 目标平滑 EMA（`target_smoothing_alpha`）→ 位置死区（`position_deadband`）。参数集中在 config 的 `robot` 段。
+
+### 接触排除 (Contact Exclusions)
+源 MJCF 的 `<exclude>`（排除相邻 link 自碰）由 `MjcfAssembler._build_contact_exclusions` 按每臂后缀复制到双臂模型。缺失会导致双臂模型中相邻 link 网格互相穿透，contact 产生阻力锁死关节（控制稳定性分层第 2 层）。
+
+### R_adjust 标定 (R_adjust Calibration)
+针对当前数据源（get_code 的 base_link）标定 R_adjust 的半自动流程（Issue 11）。`scripts/calibrate_r_adjust.py` 通过 3 个正交运动（前/左/上）捕获 base_link 增量，Gram-Schmidt 正交化算出把 base_link 前/左/上 → MuJoCo +x/+y/+z 的 R_adjust（[roll, pitch, yaw]）。`sim_teleop/calibration.write_r_adjust` 把结果写回 YAML（保留注释 + 备份 .bak）。基站不动则 R_adjust 稳定，无需每次重标。切数据源 = 换 base_link 朝向 = 必须重标。
 
 ### PikaSenseTeleoperator (Teleoperator)
 主控端。从 PoseSource 获取位姿，计算增量 ΔT_pika，输出笛卡尔目标（机械臂无关）。

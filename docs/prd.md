@@ -82,39 +82,52 @@
 
 30. 作为开发者，我想能切换位姿数据通路（ROS topic ↔ pika_sdk 直连），以便适配不同部署环境（有 ROS / 无 ROS）。
 
+### 交互遥操与调参
+
+31. 作为机器人研究者，我想用一条命令启动纯遥操（不录制数据集）并在 MuJoCo viewer 中实时观察双臂跟随，以便在采集前先把映射（方向、缩放、对齐）调对。
+
+32. 作为机器人研究者，我想在遥操中随时重设中立位（re-center）——把"当前 pika 位姿 ↔ 当前机械臂位姿"设为新基准，且臂朝向与双手间距自动对齐 pika，以便换握姿后无缝续操、夹爪间能递物。
+
+33. 作为机器人研究者，我想用标定脚本通过几个正交运动自动算出 R_adjust 并写回配置，以便切换数据源或基站位置变化后快速重新对齐坐标系。
+
 ### 场景配置
 
-31. 作为数据采集者，我想通过 YAML 声明任务物体（box/sphere/cylinder/mesh + 位置 + 颜色 + 摩擦），以便不用手写 MJCF XML 就能搭建任务场景。
+34. 作为数据采集者，我想通过 YAML 声明任务物体（box/sphere/cylinder/mesh + 位置 + 颜色 + 摩擦），以便不用手写 MJCF XML 就能搭建任务场景。
 
-32. 作为数据采集者，我想 episode 重置时物体自动回到 YAML 配置的初始位置，以便连续采集条件一致的数据。
+35. 作为数据采集者，我想 episode 重置时物体自动回到 YAML 配置的初始位置，以便连续采集条件一致的数据。
 
 ### 测试
 
-33. 作为开发者，我想有 MockPoseSource 能回放预录位姿序列，以便在无 Pika 硬件的情况下运行集成测试。
+36. 作为开发者，我想有 MockPoseSource 能回放预录位姿序列，以便在无 Pika 硬件的情况下运行集成测试。
 
-34. 作为开发者，我想 CI 流水线能无硬件运行全部测试，以便每次提交自动验证。
+37. 作为开发者，我想 CI 流水线能无硬件运行全部测试，以便每次提交自动验证。
 
 ## Implementation Decisions
 
-### 架构决策（详见 docs/adr/0001-0005）
+### 架构决策（详见 docs/adr/0001-0010）
 
 - **ADR-0001**：IK 在 SimRobot.send_action() 内部完成，数据集存储 send_action() 返回的关节角度。PikaSenseTeleoperator 输出笛卡尔增量 ΔT（机械臂无关）。
-- **ADR-0002**：增量式控制沿数学边界切分。Teleop 计算 ΔT = inv(T_begin) * T_end；Robot 计算 Result = T_zero * inv(R_adjust) * Scale(ΔT, s) * R_adjust。
+- **ADR-0002**：增量式控制沿数学边界切分。Teleop 计算 ΔT；Robot 持有 T_zero/R_adjust/scale。（平移部分被 ADR-0006 取代）
+- **ADR-0006**：ΔT 的平移分量改为世界系差值 `T_end.pos − T_begin.pos`（旋转仍为相对旋转）。Teleop 数据直通无滤波，稳定性职责移到 Robot 侧。
 - **ADR-0003**：后台线程仿真。500Hz 物理步进 + 锁保护原子快照。send_action/get_observation 非阻塞读写。
 - **ADR-0004**：相机由 SimRobot 内部统一渲染（同一锁内、同一 mjData 状态下渲染所有相机），保证关节角度与图像严格时间同步。
 - **ADR-0005**：自定义 sim_record() 函数，复用 LeRobot 的 Robot/Teleoperator/LeRobotDataset 类，不 fork 不 monkey-patch。
+- **ADR-0007**：TFPoseSource（get_code 纯光学 /tf）为默认数据源；ROSPoseSource（IMU 融合）回退用。
+- **ADR-0008**：纯遥操路径（sim-teleop-teleoperate）独立于 record；MuJoCo 被动 viewer 用独立 MjData 渲染。
+- **ADR-0009**：控制稳定性分层防御（弯曲 home 位 / 接触排除复制 / 工作空间钳制 / 关节限位钳制 / IK 目标平滑 EMA / 位置死区）。
+- **ADR-0010**：re-center 坐标对齐（重锁 T_begin+T_zero + 朝向 snap + TCP y 间距 + 清平滑状态）。
 
 ### 模块与接口
 
-**PoseSource 抽象**（pose/）：统一接口 `get_latest_pose() -> (position[3], rotation[4])` 和 `get_latest_gripper() -> float`。MVP 实现 ROSPoseSource（订阅 /pika_pose_l/r + /gripper_l/r/data 四个 ROS topic）。MockPoseSource 用于测试。SDKPoseSource 后续添加。
+**PoseSource 抽象**（pose/）：统一接口 `get_latest_pose() -> (position[3], rotation[4])` 和 `get_latest_gripper() -> float`。默认 TFPoseSource（读 get_code 的 /tf，ADR-0007）；ROSPoseSource（订阅 pika_double_locator 的 4 个 topic）作回退；MockPoseSource 测试用；SDKPoseSource 后续。PoseMonitor（pose/monitor.py）数据源无关地监控帧间跳变质量。
 
 **IKSolver 抽象**（ik/）：统一接口 `solve(target_pos, target_quat, current_qpos) -> joint_angles`。默认实现 DLSIKSolver（Damped Least Squares，用 mj_jacSite 算 Jacobian，2-5 次迭代收敛）。
 
 **EventTrigger 抽象**（events/）：统一接口 `poll() -> 'start'|'end'|'stop'|None`，支持 start_delay_s / end_delay_s 和 post-episode confirm。默认 KeyboardEventTrigger。
 
-**SimRobot**（robots/）：实现 LeRobot Robot 接口。connect() 时用 MjSpec 程序化构建场景（三层：基础环境 + 机械臂 + 物体），注入 TCP site、position actuator、相机元素。后台 sim 线程步进 + 渲染 + 原子快照。send_action(ΔT) 内部完成 Result 计算 + IK。observation_features 返回关节角度 float + 相机 shape tuple。
+**SimRobot**（robots/）：实现 LeRobot Robot 接口。connect() 时用 MjSpec 程序化构建场景（三层：基础环境 + 机械臂 + 物体），注入 TCP site、position actuator、相机元素，复制接触排除（ADR-0009）。后台 sim 线程步进 + 渲染 + 原子快照。send_action(ΔT) 内部完成世界系 Result 计算（ADR-0006）+ 控制稳定性分层（ADR-0009：死区/钳制/IK/限位/平滑）+ IK。支持 reset_reference / re-center 坐标对齐（ADR-0010）。observation_features 返回关节角度 float + 相机 shape tuple。
 
-**PikaSenseTeleoperator**（teleoperators/）：实现 LeRobot Teleoperator 接口。持有 PoseSource 实例。get_action() 计算增量 ΔT 并返回（机械臂无关）。action_features 返回笛卡尔增量 shape（不进入数据集）。
+**PikaSenseTeleoperator**（teleoperators/）：实现 LeRobot Teleoperator 接口。持有 PoseSource 实例。get_action() 数据直通计算世界系 delta_pos + 相对旋转（ADR-0006，无滤波），返回（机械臂无关）。action_features 返回笛卡尔增量 shape（不进入数据集）。双臂场景由 MultiHandTeleoperator 组合两个 PikaSenseTeleoperator。
 
 **sim_record()**（record/）：自定义录制主循环。存储 send_action() 返回值（关节角度）作为 dataset action。集成 EventTrigger 的延迟/确认逻辑。
 
@@ -134,8 +147,8 @@
 
 ```
 PoseSource.get_latest_pose() → Pika 6D 位姿
-PikaSenseTeleop.get_action() → ΔT (inv(T_begin) * T_end)
-SimRobot.send_action(ΔT) → Result 计算 + IK → joint_angles (返回值, 写入 dataset)
+PikaSenseTeleop.get_action() → 世界系 delta_pos + 相对 delta_quat（ADR-0006，数据直通无滤波）
+SimRobot.send_action(Δ) → R_adjust 对齐 + 控制稳定性分层(ADR-0009) + IK → joint_angles (返回值, 写入 dataset)
 SimRobot.get_observation() → joints + 3 camera images (原子快照)
 dataset.add_frame({**obs, **joint_angles, "task": ...})
 ```
@@ -166,11 +179,11 @@ dataset.add_frame({**obs, **joint_angles, "task": ...})
 
 - **策略训练与部署（L2）**：框架只负责数据采集。训练用 LeRobot 原生流程。
 - **真机部署**：框架纯仿真。数据格式兼容真机部署，但框架不控制真机。
-- **pika_sdk 直连通路（SDKPoseSource）**：MVP 只实现 ROSPoseSource。PoseSource 接口已预留。
-- **手势/语音触发**：MVP 用 LeRobot 原生键盘触发。EventTrigger 接口已预留。
+- **pika_sdk 直连通路（SDKPoseSource）**：默认走 TFPoseSource（ROS /tf）。PoseSource 接口已预留。
+- **手势/语音触发**：用 LeRobot 原生键盘触发。EventTrigger 接口已预留。
+- **全自动标定**：R_adjust 标定为半自动（人工做 3 个正交运动，脚本算 + 写回）；不追求无人工介入的全自动标定。
 - **复杂物理交互**：软体、流体、布料、铰链关节物体。标准刚体碰撞即可。
 - **多用户并发**：单用户单进程。
-- **自动标定**：Pika 坐标系与机械臂坐标系的对齐矩阵由用户配置提供。
 - **实时性能极致优化**：30fps 控制、500Hz 仿真、IK < 5ms 足够。
 
 ## Further Notes
@@ -183,13 +196,15 @@ dataset.add_frame({**obs, **joint_angles, "task": ...})
 
 ### 验证路线
 
-1. **L1 链路打通**：Pika 手动移动 → MuJoCo 双臂跟随 → parquet 写入 → 命令无报错
-2. **L3 跨品牌切换**：同一 Pika 设备，换 MJCF 配置即可采集另一个品牌机械臂数据
+1. **L1 链路打通**：Pika 手动移动 → MuJoCo 双臂跟随 → parquet 写入 → 命令无报错（Issue 009，CI + 硬件已验证）
+2. **交互遥操调参**：纯遥操路径 + re-center + R_adjust 标定，先把映射调对再录数据（Issue 011，硬件已验证）
+3. **L3 跨品牌切换**：同一 Pika 设备，换 MJCF 配置即可采集另一个品牌机械臂数据
 
 ### 相关文档
 
 - [设计文档](design.md)
 - [术语表](../CONTEXT.md)
-- [ADR-0001~0005](adr/)
+- [ADR-0001~0010](adr/)
 - [文件夹结构](project-structure.md)
 - [JAKA 配置模板](../configs/jaka_dual_table.yaml)
+- Issue：[009 JAKA L1](issues/009-jaka-zu12-dual-arm-l1-validation.md)、[010 跨品牌 L3](issues/010-cross-brand-l3-validation.md)、[011 交互遥操 + re-center + 标定](issues/011-交互遥操-重锁中立位-R_adjust标定.md)
