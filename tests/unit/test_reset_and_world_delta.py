@@ -113,7 +113,7 @@ class TestWorldFrameDeltaPos:
             ((np.array([0.1, 0.0, 0.0]), np.array([1.0, 0.0, 0.0, 0.0])), 0.5),
         ]
         src = MockPoseSource(traj)
-        teleop = PikaSenseTeleoperator(src, position_filter_alpha=1.0)
+        teleop = PikaSenseTeleoperator(src)
         teleop.connect()
 
         teleop.get_action()  # locks T_begin at [0,0,0]
@@ -136,7 +136,7 @@ class TestWorldFrameDeltaPos:
             ((np.array([0.1, 0.0, 0.0]), q_begin), 0.5),  # 世界 x 方向移动 0.1
         ]
         src = MockPoseSource(traj)
-        teleop = PikaSenseTeleoperator(src, position_filter_alpha=1.0)
+        teleop = PikaSenseTeleoperator(src)
         teleop.connect()
 
         teleop.get_action()  # locks T_begin

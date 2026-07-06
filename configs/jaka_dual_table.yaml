@@ -43,21 +43,18 @@ robot:
       gripper_range: [0.0, 0.098]     # Pika 夹爪 distance (米) → MuJoCo ctrlrange 映射
       motion_scale: 1.0               # 运动缩放因子 (1.0 = 1:1)
       # base_link (get_code 的 /tf) → MuJoCo world 对齐旋转 [roll, pitch, yaw]
-      # 实测标定（scripts/calibrate_r_adjust.py，3 个正交运动捕获）：
-      #   get_code 的 base_link 锚定在基站 LH1（"reference lighthouse"），其朝向
-      #   由基站物理安装决定，与 MuJoCo 世界系无关。标定出 yaw≈56° 为主导项
-      #   （旧值 90° 是给 pika_double_locator 调的且未验证，多了 ~34°，导致"推前→偏左"）。
-      #   小 pitch≈12° 修正基站 z 轴未水平。基站不动则此值稳定，无需每次重标。
-      r_adjust: [0.0162, 0.2047, 0.9766]
-
+      # 实测标定值（scripts/calibrate_r_adjust.py，3 个正交运动捕获 + Gram-Schmidt）。
+      #   get_code 的 base_link 锚定在基站，其朝向由基站物理安装决定，与 MuJoCo 世界系
+      #   无关。旧默认 [0,0,π/2] 是给 pika_double_locator 调的、从未拿 get_code 验证，
+      #   会导致"推前→偏左"。基站不动则此值稳定，无需每次重标；切基站/数据源需重标。
+      r_adjust: [-0.259968, -0.0203346, -0.102322]
     right:
       joints: ["joint_1_r", "joint_2_r", "joint_3_r", "joint_4_r", "joint_5_r", "joint_6_r"]
       ee_body: "Link_6"
       gripper_joint: "gripper_joint_r"
       gripper_range: [0.0, 0.098]
       motion_scale: 1.0
-      r_adjust: [0.0162, 0.2047, 0.9766]
-
+      r_adjust: [-0.259968, -0.0203346, -0.102322]
   # 非遥操关节保持策略（人形机器人用，双臂场景留空）
   extra_joints:
     hold_default: false
@@ -82,8 +79,6 @@ robot:
   target_smoothing_alpha: 0.5     # EMA 平滑因子 (0=极平滑, 1=无平滑)
   position_deadband: 0.005        # 位置死区 (米), 小于此值的 ΔT 被忽略
   workspace_radius: "80%"         # 工作空间半径，支持百分比(臂展比例)或绝对值(米)
-  position_filter_alpha: 0.2      # Pika 位姿低通滤波因子 (0=极平滑, 1=无滤波)
-  rotation_filter_alpha: 0.3      # Pika 旋转 SLERP 滤波因子 (0=极平滑, 1=无滤波)
 
   # ── 重置策略 ──────────────────────────────────────────────
   reset:

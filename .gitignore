@@ -10,3 +10,8 @@ __pycache__/
 *.egg-info/
 *.log
 .pytest_cache/
+
+# 编辑器 / 标定备份 / MuJoCo 运行日志
+.vscode/
+*.bak
+MUJOCO_LOG.TXT
