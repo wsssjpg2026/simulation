@@ -47,14 +47,14 @@ robot:
       #   get_code 的 base_link 锚定在基站，其朝向由基站物理安装决定，与 MuJoCo 世界系
       #   无关。旧默认 [0,0,π/2] 是给 pika_double_locator 调的、从未拿 get_code 验证，
       #   会导致"推前→偏左"。基站不动则此值稳定，无需每次重标；切基站/数据源需重标。
-      r_adjust: [-0.259968, -0.0203346, -0.102322]
+      r_adjust: [-0.00494461, 0.0212041, 0.567424]
     right:
       joints: ["joint_1_r", "joint_2_r", "joint_3_r", "joint_4_r", "joint_5_r", "joint_6_r"]
       ee_body: "Link_6"
       gripper_joint: "gripper_joint_r"
       gripper_range: [0.0, 0.098]
       motion_scale: 1.0
-      r_adjust: [-0.259968, -0.0203346, -0.102322]
+      r_adjust: [-0.00494461, 0.0212041, 0.567424]
   # 非遥操关节保持策略（人形机器人用，双臂场景留空）
   extra_joints:
     hold_default: false

@@ -1,0 +1,171 @@
+# JAKA ZU12 双臂 + 桌面场景配置 —— 【未标定版本，用于对比演示】
+#
+# ⚠️ 这是 jaka_dual_table.yaml 的未标定副本：r_adjust 用旧默认 [0, 0, π/2]
+#    （给 pika_double_locator 调的、从未拿 get_code 真机验证）。
+#    在 get_code（/tf）下这个值方向不对，会复现"推前→偏左"的 bug。
+#    除 r_adjust 外，其余配置与标定版逐字一致，便于 A/B 对比。
+#
+# 用法（纯遥操观察未标定效果）：
+#   sim-teleop-teleoperate --robot.scene_path=configs/jaka_dual_table_uncalibrated.yaml
+#
+# 对比标定版：
+#   sim-teleop-teleoperate --robot.scene_path=configs/jaka_dual_table.yaml
+#
+# 标定方法见 scripts/calibrate_r_adjust.py + ADR-0006 / Issue 11。
+
+# ── 位姿数据源 ──────────────────────────────────────────────────
+# 默认走 tf（get_code 纯光学追踪，无 IMU 融合，坐标系稳定）：
+#   start_pika_sim.sh 默认启动 get_code，它只发 /tf（base_link→LHR-序列号）。
+# child_frame 留空时由 factory 从环境变量 pika_L_code / pika_R_code 解析
+# （与 pika_sim.launch 的 left_hand_code / right_hand_code 同源）。
+# 需回退到含 IMU 融合的 pika_double_locator 时：
+#   1. type 改 ros；2. start_pika_sim.sh 加 profile:=imu_fusion
+pose_source:
+  type: tf
+  parent_frame: base_link
+  left_child_frame: null   # null → 环境变量 pika_L_code
+  right_child_frame: null  # null → 环境变量 pika_R_code
+
+# ── 机械臂配置 ──────────────────────────────────────────────────
+robot:
+  # 单臂 MJCF 路径（框架自动生成双臂场景）
+  mjcf_path: "assets/jaka_zu12/robot.xml"
+
+  # 双臂布局：左右臂在世界坐标系中的基座位置和朝向
+  dual_arm_layout:
+    left:
+      pos: [0.0, 0.3, 0.76]        # 基座世界坐标 (米) — z=桌面高度
+      quat: [1.0, 0.0, 0.0, 0.0]  # 朝向 (四元数 wxyz)
+    right:
+      pos: [0.0, -0.3, 0.76]
+      quat: [1.0, 0.0, 0.0, 0.0]
+
+  arms:
+    left:
+      # 源 MJCF 中的关节名（已加 _l 后缀，由 MjcfAssembler 自动生成）
+      joints: ["joint_1_l", "joint_2_l", "joint_3_l", "joint_4_l", "joint_5_l", "joint_6_l"]
+      # 末端 link body 名（源 MJCF 中的无后缀名称，框架自动加 _l 后缀并创建 TCP site）
+      ee_body: "Link_6"
+      gripper_joint: "gripper_joint_l"
+      gripper_range: [0.0, 0.098]     # Pika 夹爪 distance (米) → MuJoCo ctrlrange 映射
+      motion_scale: 1.0               # 运动缩放因子 (1.0 = 1:1)
+      # base_link (get_code 的 /tf) → MuJoCo world 对齐旋转 [roll, pitch, yaw]
+      # 【未标定】旧默认 [0,0,π/2]：从未针对 get_code 的 base_link 验证，
+      #   会把"向前推"映射到偏左方向（"推前→偏左"）。标定版用实测值替代。
+      r_adjust: [0.0, 0.0, 1.5708]
+    right:
+      joints: ["joint_1_r", "joint_2_r", "joint_3_r", "joint_4_r", "joint_5_r", "joint_6_r"]
+      ee_body: "Link_6"
+      gripper_joint: "gripper_joint_r"
+      gripper_range: [0.0, 0.098]
+      motion_scale: 1.0
+      # 【未标定】旧默认，同左臂
+      r_adjust: [0.0, 0.0, 1.5708]
+  # 非遥操关节保持策略（人形机器人用，双臂场景留空）
+  extra_joints:
+    hold_default: false
+
+  # ── IK 求解器 ──────────────────────────────────────────────
+  ik_solver:
+    type: "dls"                    # dls | minimize
+    damping: 0.05                  # DLS 阻尼系数
+    max_iters: 10                  # 最大迭代次数
+    tolerance: 1.0e-4              # 收敛容差 (弧度)
+
+  # ── 仿真参数 ──────────────────────────────────────────────
+  sim_freq: 500                   # 物理仿真步进频率 (Hz)
+  control_fps: 30                 # 控制循环帧率 (Hz)
+
+  # ── Actuator 默认参数 ─────────────────────────────────────
+  actuator_defaults:
+    kp: 200                        # 位置控制 P 增益
+    kv: 5                          # 位置控制 D 增益
+
+  # ── 遥操平滑参数 ──────────────────────────────────────────
+  target_smoothing_alpha: 0.5     # EMA 平滑因子 (0=极平滑, 1=无平滑)
+  position_deadband: 0.005        # 位置死区 (米), 小于此值的 ΔT 被忽略
+  workspace_radius: "80%"         # 工作空间半径，支持百分比(臂展比例)或绝对值(米)
+
+  # ── 重置策略 ──────────────────────────────────────────────
+  reset:
+    type: "smooth_home"            # smooth_home | keyframe
+    duration_s: 3.0                # 平滑归位时间
+    # 弯曲 home 位姿——避免全零（臂完全展开，接近奇异点，IK 发散）
+    # [0, π/2, -π/2, 0, 0, 0]：肩抬 90°，肘弯 90°，TCP 在基座上方前方
+    home_qpos:
+      left: [0.0, 1.5708, -1.5708, 0.0, 0.0, 0.0]
+      right: [0.0, 1.5708, -1.5708, 0.0, 0.0, 0.0]
+
+  # ── 安全约束 ──────────────────────────────────────────────
+  safety:
+    joint_limits:
+      enabled: true
+      # 每关节安全范围 (null = 从 MJCF joint range 自动读取)
+      left:
+        joint_1_l: null
+        joint_2_l: null
+        joint_3_l: null
+        joint_4_l: null
+        joint_5_l: null
+        joint_6_l: null
+      right:
+        joint_1_r: null
+        joint_2_r: null
+        joint_3_r: null
+        joint_4_r: null
+        joint_5_r: null
+        joint_6_r: null
+    collision_monitor:
+      enabled: true
+      penetration_warning_threshold: 0.001  # 穿透深度警告阈值 (米)
+
+# ── 相机配置 ────────────────────────────────────────────────────
+cameras:
+  # 左腕部相机
+  left_wrist:
+    mount_type: "wrist"            # wrist | fixed | custom
+    mount_body: "Link_6_l"         # 挂载到末端 link（组装后带后缀的 body 名）
+    width: 640
+    height: 480
+    fps: 30
+
+  # 右腕部相机
+  right_wrist:
+    mount_type: "wrist"
+    mount_body: "Link_6_r"
+    width: 640
+    height: 480
+    fps: 30
+
+  # 外部固定相机（俯视）
+  external:
+    mount_type: "fixed"            # 世界坐标系固定位置
+    pos: [0.5, 0.0, 1.5]           # 世界坐标 (米)
+    quat: [0.7071, 0.7071, 0.0, 0.0]  # 俯视角度 (四元数 wxyz)
+    width: 1280
+    height: 720
+    fps: 30
+
+# ── 场景物体配置 ────────────────────────────────────────────────
+scene:
+  # 基础环境
+  table:
+    enabled: true
+    size: [0.8, 1.0, 0.02]         # 长 宽 高 (米)
+    pos: [0.3, 0.0, 0.75]          # 桌面中心世界坐标 (米)
+
+  # 任务物体（程序化生成）
+  objects:
+    - name: "red_cube"
+      type: "box"
+      size: [0.04, 0.04, 0.04]     # 尺寸 (米)
+      pos: [0.4, -0.15, 0.77]      # 初始位置 (米)
+      color: [0.8, 0.1, 0.1, 1.0]
+      friction: [1.0, 0.005, 0.0001]
+
+    - name: "blue_cube"
+      type: "box"
+      size: [0.04, 0.04, 0.04]
+      pos: [0.4, 0.15, 0.77]
+      color: [0.1, 0.1, 0.8, 1.0]
+      friction: [1.0, 0.005, 0.0001]
