@@ -29,7 +29,7 @@ simulation/
 ├── scripts/                          # 运行/标定 wrapper（bash + python）
 │   ├── run_teleop.sh                 # 遥操 wrapper（纯遥操 / record）
 │   ├── start_pika_sim.sh             # 启动 Pika Sense 位姿+夹爪（不含相机）
-│   ├── recenter.sh                   # 发 /sim_teleop/recenter 重锁中立位
+│   ├── recenter.sh                 # 发 /sim_teleop/recenter[_orient] 重锁中立位（默认仅姿态）
 │   └── calibrate_r_adjust.py         # R_adjust 标定（3 正交运动 → 写回 config）
 │
 ├── assets/                           # 机械臂 MJCF 模型（用户预生成, gitignored）

@@ -11,14 +11,30 @@
 
 ## 决策
 
-Re-center 一次触发做四件事（`_teleop_loop` 内 consume 后）：
+Re-center 提供**两种模式**，按触发来源区分，其余流程相同：
 
-1. **重锁基准**：`teleop.reset_reference()`（重锁 T_begin 于当前 pika 位姿）+ `robot.reset_reference()`（重锁各臂 T_zero 于当前 TCP 位姿）。
-2. **朝向 snap**：`align_reference_orientations_to_pika(pika_rotations)`——把各臂 `T_zero.R` 覆盖为 `r_adjust @ R_pika`。R_pika 是 tracker 在 base_link 中的朝向，r_adjust 把 base_link 旋进 MuJoCo world，故 `r_adjust @ R_pika` = tracker 在 MuJoCo 中的朝向。snap 后 `target_R = T_zero.R`（delta=I），臂 IK 到该朝向，肉眼与 pika 对齐。
-3. **TCP y 间距对称匹配**：`align_reference_spacing_to_pika(pika_positions)`——pika 间距向量 (right−left) 经 r_adjust 映射后取 y 分量 d，左臂 `T_zero.y = +d/2`、右臂 `T_zero.y = −d/2`（x/z 保持）。两夹爪跨距缩到双手间距，便于夹爪间递物。
+| 模式 | 触发 | 做什么 |
+|------|------|--------|
+| **full** | `/sim_teleop/recenter` | 重锁基准 + 朝向 snap + **两臂 y 间距对称匹配** + 清平滑 |
+| **orient** | `/sim_teleop/recenter_orient` | 重锁基准 + 朝向 snap + 清平滑（**位置不变**） |
+
+两模式共用的流程封装在 `SimRobot.recenter_to_pika(pika_rotations, pika_positions, align_spacing)`：`reset_reference`（T_zero = 当前 TCP，臂不挪）→ `align_reference_orientations_to_pika`（T_zero.R = `r_adjust @ R_pika`）→（仅 full）`align_reference_spacing_to_pika`（T_zero.y = ±d/2）→ `reset_smoothing`。
+
+re-center 一次触发还做这些事：
+
+1. **重锁基准**：`teleop.reset_reference()`（重锁 T_begin）+ `robot.recenter_to_pika()`（Robot 侧，见上）。
+2. **朝向 snap**：`align_reference_orientations_to_pika`——把各臂 `T_zero.R` 覆盖为 `r_adjust @ R_pika`。R_pika 是 tracker 在 base_link 中的朝向，r_adjust 把 base_link 旋进 MuJoCo world，故 `r_adjust @ R_pika` = tracker 在 MuJoCo 中的朝向。snap 后 `target_R = T_zero.R`（delta=I），臂 IK 到该朝向，肉眼与 pika 对齐。
+3. **TCP y 间距对称匹配**（仅 full）：`align_reference_spacing_to_pika`——pika 间距向量 (right−left) 经 r_adjust 映射后取 y 分量 d，左臂 `T_zero.y = +d/2`、右臂 `T_zero.y = −d/2`。两夹爪跨距缩到双手间距，便于夹爪间递物。
 4. **清平滑状态**：`reset_smoothing()`——置各臂 `smoothed_qpos = None`，下一帧强制走 IK 重算到新 T_zero，绕开死区锁死。
 
-触发通道：`_RecenterTrigger` 提供 ROS topic `/sim_teleop/recenter`（`std_msgs/Empty`，稳定，推荐）+ stdin 回车（尽力而为：`conda run` 不分配 PTY，回车未必送达；stdin EOF 时监听线程自动退出不影响遥操）。`scripts/recenter.sh` 发该 topic。
+**两种模式的设计理由**：朝向 snap（步骤 2）是每次 re-center 都要的——让臂朝向与 pika 同步。但 y 间距对齐（步骤 3）会**移动**臂的 y 目标，若用户已把臂摆在想要的 x,y,z（不想被拉走），就该用 orient-only。间距对齐只为"夹爪间递物"这一特定场景服务，故拆为 full 的可选行为。
+
+触发通道：`_RecenterTrigger`（`cli.py`）订阅两个 ROS topic，按来源记录模式（`consume()` 返回 `"full"`/`"orient"`/`None`）。stdin 回车映射到 orient（与 `scripts/recenter.sh` 默认一致）。
+
+- `bash scripts/recenter.sh` → 发 `/sim_teleop/recenter_orient`（orient-only，默认）
+- `bash scripts/recenter.sh full` → 发 `/sim_teleop/recenter`（完整）
+
+`recenter_to_pika` 接缝让 Robot 侧 re-center 可独立单测（`test_recenter_align.py`）：orient-only 断言 T_zero.pos 逐字不变 + T_zero.R = r_adjust@R_pika；full 断言 T_zero.y = ±d/2。
 
 ## 被拒绝的方案
 
@@ -32,8 +48,9 @@ Re-center 一次触发做四件事（`_teleop_loop` 内 consume 后）：
 - 朝向 snap 假设两臂 r_adjust 相同（共用 base_link）；间距对齐要求双臂（`left`+`right` 都在），单臂场景跳过间距对齐。
 - 对齐失败（如 get_latest_poses 不可用）时仅重锁基准，记 WARNING，不中断遥操。
 - 重锁基准的语义与 ADR-0002/0006 的 `reset_reference()` 一致，只是 re-center 额外做了对齐 + 清平滑。
+- 双模式：orient-only（默认）不改位置，适合"已摆好位置、只想同步朝向"；full 移动 y 到双手间距，适合"夹爪间递物"。两模式在同一控制流里靠 `consume()` 返回值分流，无新增循环。
 
 ## 相关
 
-- 代码：`src/sim_teleop/cli.py:_RecenterTrigger`/`_teleop_loop`、`src/sim_teleop/robots/sim_robot.py:align_reference_*`/`reset_smoothing`、`scripts/recenter.sh`
+- 代码：`src/sim_teleop/cli.py:_RecenterTrigger`/`_teleop_loop`、`src/sim_teleop/robots/sim_robot.py:recenter_to_pika`/`align_reference_*`/`reset_smoothing`、`scripts/recenter.sh`
 - 配套：ADR-0006（世界系 delta，re-center 重锁 T_begin/T_zero）、ADR-0009（清平滑绕开死区）、ADR-0008（re-center 挂在纯遥操 loop）、Issue 11

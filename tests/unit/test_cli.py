@@ -209,40 +209,63 @@ class TestParseRecordConfig:
 
 
 class TestStdinRecenterWatcher:
-    """re-center 触发器标志逻辑（不测 start() 的 stdin/ROS I/O）。"""
+    """re-center 触发器模式跟踪（不测 start() 的 stdin/ROS I/O）。
 
-    def test_no_request_returns_false(self):
+    consume() 返回触发的模式："full" / "orient" / None。
+    - full:   /sim_teleop/recenter       （重锁 + 朝向 + y 间距对齐）
+    - orient: /sim_teleop/recenter_orient（重锁 + 朝向，位置不变）
+    """
+
+    def test_no_request_returns_none(self):
         w = _RecenterTrigger()
-        assert w.consume() is False
+        assert w.consume() is None
 
-    def test_request_then_consume_once(self):
+    def test_request_full_then_consume(self):
+        w = _RecenterTrigger()
+        w.request("full")
+        assert w.consume() == "full"
+        assert w.consume() is None  # 已清，不重复触发
+
+    def test_request_orient_then_consume(self):
+        w = _RecenterTrigger()
+        w.request("orient")
+        assert w.consume() == "orient"
+        assert w.consume() is None
+
+    def test_request_defaults_to_full(self):
+        """request() 无参默认 full（向后兼容：ROS 回调等显式 full）。"""
         w = _RecenterTrigger()
         w.request()
-        assert w.consume() is True
-        assert w.consume() is False  # 已清，不重复触发
+        assert w.consume() == "full"
 
-    def test_multiple_requests_coalesce_to_one_consume(self):
+    def test_multiple_requests_last_mode_wins(self):
+        """连续不同模式触发，最后一次为准，合并为一次 consume。"""
         w = _RecenterTrigger()
-        w.request()
-        w.request()  # 多次触发合并为一次
-        assert w.consume() is True
-        assert w.consume() is False
+        w.request("full")
+        w.request("orient")
+        assert w.consume() == "orient"
+        assert w.consume() is None
 
     def test_eof_line_does_not_fire(self):
-        """EOF（readline 返回 ''，如默认 conda run 不转发 stdin）不得触发 re-center。"""
+        """EOF（readline 返回 ''，如默认 conda run 不转发 stdin）不得触发。"""
         w = _RecenterTrigger()
         assert w._on_line("") is False  # EOF → 不触发，返回 False（停止监听）
-        assert w.consume() is False     # 没有触发请求
+        assert w.consume() is None
 
-    def test_newline_line_fires(self):
-        """真实回车（含纯 '\\n'）应触发一次。"""
+    def test_newline_line_fires_stdin_mode(self):
+        """真实回车（含纯 '\\n'）触发 stdin_mode（默认 orient）。"""
         w = _RecenterTrigger()
         assert w._on_line("\n") is True
-        assert w.consume() is True
-        assert w.consume() is False
+        assert w.consume() == "orient"
 
-    def test_ros_callback_fires_via_request(self):
-        """ROS topic 回调通过 request() 触发（与 stdin 同一标志）。"""
+    def test_stdin_mode_configurable(self):
+        """stdin_mode 可配置（如需把回车映射到 full）。"""
+        w = _RecenterTrigger(stdin_mode="full")
+        assert w._on_line("\n") is True
+        assert w.consume() == "full"
+
+    def test_ros_full_callback_via_request(self):
+        """full topic 回调等价于 request('full')。"""
         w = _RecenterTrigger()
-        w.request()  # ROS Subscriber 回调即调用此方法
-        assert w.consume() is True
+        w.request("full")
+        assert w.consume() == "full"

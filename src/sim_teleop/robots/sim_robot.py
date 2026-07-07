@@ -669,6 +669,33 @@ class SimRobot:
         for channel in self._arms.values():
             channel.smoothed_qpos = None
 
+    def recenter_to_pika(
+        self,
+        pika_rotations: dict,
+        pika_positions: dict | None = None,
+        align_spacing: bool = True,
+    ) -> None:
+        """把各臂 T_zero 重锁并对齐到当前 pika 位姿（re-center 的 Robot 侧）。
+
+        固定三步：(1) reset_reference（T_zero = 当前 TCP，臂不挪）；(2) 朝向同步
+        到 ``r_adjust @ R_pika``；(3) reset_smoothing（绕开死区锁死）。
+
+        Args:
+            pika_rotations: ``{side: quat[w,x,y,z]}``，来自 MultiHand.get_latest_rotations。
+            pika_positions: ``{side: position[3]}``（base_link 坐标）；仅 align_spacing=True 时用。
+            align_spacing: True（full）→ 额外把两臂 TCP 的 y 间距对称匹配 pika 双手间距
+                （便于夹爪间递物，会**移动** T_zero.y）。False（orient-only）→ **不动位置**，
+                只同步朝向。
+
+        说明：``reset_reference`` 把 T_zero.pos 锁到**当前** TCP（臂不移动），故 orient-only
+        模式下位置参考 = 当前 TCP、逐字不变；只有 align_spacing=True 才会改写 y。
+        """
+        self.reset_reference()
+        self.align_reference_orientations_to_pika(pika_rotations)
+        if align_spacing and pika_positions is not None:
+            self.align_reference_spacing_to_pika(pika_positions)
+        self.reset_smoothing()
+
     def reset(self, duration_s: float | None = None) -> None:
         """Episode 间重置：所有臂平滑归位 + 物体回到初始位置 + 重锁 T_zero。
 

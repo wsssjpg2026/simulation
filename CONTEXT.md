@@ -48,11 +48,16 @@ MuJoCo 仿真被控端。后台线程持续物理步进 + 同步渲染所有相�
 - `send_action(ΔT)`：内部做 Result 计算（ADR-0006）+ 控制稳定性分层（ADR-0009）+ IK → 设 ctrl → 步进 → 返回关节角度
 - `get_observation()`：从原子快照读取关节角度 + 图像（保证时间同步）
 - `reset_reference()`：锁定各臂当前 TCP 位姿为 T_zero
-- `align_reference_orientations_to_pika` / `align_reference_spacing_to_pika` / `reset_smoothing`：re-center 坐标对齐（见 Re-center）
+- `recenter_to_pika(pika_rotations, pika_positions, align_spacing)`：re-center 的 Robot 侧编排——reset_reference + 朝向对齐 +（仅 full）y 间距对齐 + 清平滑（见 Re-center）
+- `align_reference_orientations_to_pika` / `align_reference_spacing_to_pika` / `reset_smoothing`：re-center 的各子步骤
 - `reset(duration_s)`：episode 间重置——smooth_home 类型按仿真频率插值归位到弯曲 home_qpos + 物体写回初始位姿
 
 ### Re-center (重锁中立位)
-遥操运行中把"当前 pika 位姿 ↔ 当前机械臂位姿"重设为新中立位（ADR-0010）。一次触发做四件事：(1) 重锁 T_begin + T_zero；(2) 朝向 snap 到 `r_adjust @ R_pika`；(3) 两臂 TCP y 间距对称匹配 pika 双手间距；(4) 清平滑状态（绕开死区锁死）。触发通道：ROS topic `/sim_teleop/recenter`（`std_msgs/Empty`，稳定）+ stdin 回车（尽力而为）。`scripts/recenter.sh` 发该 topic。
+遥操运行中把"当前 pika 位姿 ↔ 当前机械臂位姿"重设为新中立位（ADR-0010）。**两种模式**：
+- **orient（默认）**：重锁 T_begin + T_zero、朝向 snap 到 `r_adjust @ R_pika`、清平滑状态（绕开死区锁死）。**位置不变**——只同步末端 rx,ry,rz。
+- **full**：在 orient 基础上额外把两臂 TCP y 间距对称匹配 pika 双手间距（会移动 y，便于夹爪间递物）。
+
+Robot 侧由 `SimRobot.recenter_to_pika(align_spacing=...)` 编排，保证 reset_reference 先于对齐执行（对齐失败也至少重锁基准）。触发通道：ROS topic `/sim_teleop/recenter`（full）/ `/sim_teleop/recenter_orient`（orient，默认），stdin 回车映射到 orient（尽力而为）。`scripts/recenter.sh` 默认发 orient，`bash scripts/recenter.sh full` 发 full。
 
 ### 控制稳定性分层防御 (Control Stability Layers)
 防 IK 发散冻结的六层独立防御（ADR-0009），任一层兜底都能避免"臂完全冻结"：弯曲 home 位（避 qpos0 奇异点）→ 接触排除复制（防相邻 link 网格穿透锁死关节）→ 工作空间钳制（`workspace_radius`，支持臂展百分比）→ 关节限位钳制 → IK 目标平滑 EMA（`target_smoothing_alpha`）→ 位置死区（`position_deadband`）。参数集中在 config 的 `robot` 段。

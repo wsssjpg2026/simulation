@@ -195,22 +195,27 @@ def _run_pipeline(cfg: RecordConfig) -> None:
 
 
 class _RecenterTrigger:
-    """Re-center 触发器：stdin 回车 + ROS topic 双通道，任一触发即置标志。
+    """Re-center 触发器：stdin 回车 + 两个 ROS topic，按来源区分模式。
 
-    主循环 consume() 后重新锁定 T_begin（pika）+ T_zero（机械臂）于当前位姿，
-    使当前状态成为新中立位。
+    consume() 返回触发的模式：
+    - "full"   ← /sim_teleop/recenter：重锁基准 + 朝向同步 + 两臂 y 间距对齐
+    - "orient" ← /sim_teleop/recenter_orient：重锁基准 + 朝向同步，**位置不变**
+    - None     ← 无待处理请求
 
-    两条通道：
-    - ROS topic（稳定，推荐）：`rostopic pub /sim_teleop/recenter std_msgs/Empty --once`
-    - stdin 回车（尽力而为）：conda run 不分配 PTY，交互终端里回车未必送达；
-      stdin 关闭（EOF）时监听线程自动退出，不影响遥操。
+    stdin 回车映射到 stdin_mode（默认 "orient"，与 scripts/recenter.sh 默认一致）；
+    stdin 不可用（EOF，如默认 conda run 不转发 stdin）时监听线程自动退出，不影响遥操。
     """
 
-    RECENTER_TOPIC = "/sim_teleop/recenter"
+    MODE_FULL = "full"
+    MODE_ORIENT = "orient"
+    RECENTER_TOPIC_FULL = "/sim_teleop/recenter"
+    RECENTER_TOPIC_ORIENT = "/sim_teleop/recenter_orient"
 
-    def __init__(self, poll_interval: float = 0.2):
-        self._event = threading.Event()
+    def __init__(self, poll_interval: float = 0.2, stdin_mode: str = MODE_ORIENT):
+        self._pending: str | None = None
+        self._lock = threading.Lock()
         self._poll_interval = poll_interval
+        self._stdin_mode = stdin_mode
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
@@ -231,8 +236,8 @@ class _RecenterTrigger:
                         if not self._on_line(sys.stdin.readline()):
                             logger.info(
                                 "Re-center: stdin 不可用（EOF），改用 ROS topic："
-                                "rostopic pub %s std_msgs/Empty --once",
-                                self.RECENTER_TOPIC,
+                                "full=%s | orient=%s",
+                                self.RECENTER_TOPIC_FULL, self.RECENTER_TOPIC_ORIENT,
                             )
                             break
                 except (OSError, ValueError):
@@ -248,10 +253,17 @@ class _RecenterTrigger:
             import rospy
             from std_msgs.msg import Empty
 
-            rospy.Subscriber(self.RECENTER_TOPIC, Empty, lambda _msg: self.request())
+            rospy.Subscriber(
+                self.RECENTER_TOPIC_FULL, Empty,
+                lambda _msg: self.request(self.MODE_FULL),
+            )
+            rospy.Subscriber(
+                self.RECENTER_TOPIC_ORIENT, Empty,
+                lambda _msg: self.request(self.MODE_ORIENT),
+            )
             logger.info(
-                "Re-center (ROS topic): rostopic pub %s std_msgs/Empty --once",
-                self.RECENTER_TOPIC,
+                "Re-center (ROS topic): full=%s | orient=%s",
+                self.RECENTER_TOPIC_FULL, self.RECENTER_TOPIC_ORIENT,
             )
         except Exception as e:  # noqa: BLE001
             logger.debug("Re-center ROS topic 订阅失败: %s", e)
@@ -260,23 +272,31 @@ class _RecenterTrigger:
         """处理一行 stdin 输入。返回 False 表示 EOF，调用方应停止监听。
 
         - 空串 '' = EOF（stdin 关闭/未转发）→ 不触发，返回 False
-        - 任何非空（含纯 '\\n' 回车）→ 触发一次 re-center，返回 True
+        - 任何非空（含纯 '\\n' 回车）→ 触发 stdin_mode 一次，返回 True
         """
         if line == "":
             return False
-        self._event.set()
+        self.request(self._stdin_mode)
         return True
 
-    def request(self) -> None:
-        """直接触发一次 re-center 请求（ROS 回调 / 测试用）。"""
-        self._event.set()
+    def request(self, mode: str = MODE_FULL) -> None:
+        """记录一次 re-center 请求及其模式（ROS 回调 / 测试用）。
 
-    def consume(self) -> bool:
-        """主循环调用：若有待处理请求返回 True 并清标志，否则 False。"""
-        if self._event.is_set():
-            self._event.clear()
-            return True
-        return False
+        Args:
+            mode: "full" 或 "orient"；默认 "full"（向后兼容无参调用）。
+        """
+        with self._lock:
+            self._pending = mode
+
+    def consume(self) -> str | None:
+        """主循环调用：返回待处理请求的模式（"full"/"orient"）并清掉，无则 None。
+
+        连续多次不同模式触发时，最后一次为准（合并为一次 consume）。
+        """
+        with self._lock:
+            mode = self._pending
+            self._pending = None
+            return mode
 
 
 def _teleop_loop(
@@ -299,38 +319,46 @@ def _teleop_loop(
     recenter = _RecenterTrigger()
     recenter.start()
     logger.info(
-        "Re-center: 拿起 pika 摆好握姿后，在任一 ROS 终端执行 "
-        "`rostopic pub /sim_teleop/recenter std_msgs/Empty --once` "
-        "重新锁定中立位（T_begin + T_zero）"
+        "Re-center: 拿起 pika 摆好握姿后，在任一 ROS 终端执行：\n"
+        "  rostopic pub /sim_teleop/recenter_orient std_msgs/Empty --once  "
+        "# 仅同步姿态（默认，位置不变）\n"
+        "  rostopic pub /sim_teleop/recenter       std_msgs/Empty --once  "
+        "# 完整（姿态 + 两臂 y 间距）\n"
+        "（或 bash scripts/recenter.sh [full]）"
     )
 
     frame_dt = 1.0 / cfg.fps
     logger.info("Teleop loop started (close viewer window to exit)")
     while viewer_ctx.is_running():
-        if recenter.consume():
+        mode = recenter.consume()
+        if mode is not None:
             teleop.reset_reference()
-            robot.reset_reference()
-            # 把臂末端对齐到 pika：(1) 朝向 = r_adjust@R_pika；(2) 两臂 y 间距
-            # 对称匹配 pika y 间距（便于夹爪间递物）。之后增量运动从此处跟动。
             get_poses = getattr(teleop, "get_latest_poses", None)
             if get_poses is not None:
                 try:
                     poses = get_poses()
-                    robot.align_reference_orientations_to_pika(
-                        {s: r for s, (_p, r) in poses.items()}
+                    rots = {s: r for s, (_p, r) in poses.items()}
+                    poss = {s: p for s, (p, _r) in poses.items()}
+                    # full=朝向 + y 间距对齐；orient=仅朝向，位置不变（见 ADR-0010）
+                    robot.recenter_to_pika(
+                        rots, poss, align_spacing=(mode == recenter.MODE_FULL)
                     )
-                    robot.align_reference_spacing_to_pika(
-                        {s: p for s, (p, _r) in poses.items()}
-                    )
-                    # 清除平滑状态：否则死区会锁住旧目标，新 T_zero 不生效
-                    robot.reset_smoothing()
+                    if mode == recenter.MODE_FULL:
+                        detail = "臂朝向 + 两臂 y 间距已对齐 pika"
+                    else:
+                        detail = "臂朝向已同步 pika，位置不变"
                     logger.info(
-                        "Re-centered: T_begin + T_zero re-locked; "
-                        "臂朝向 + 两臂 y 间距已对齐 pika"
+                        "Re-centered (%s): T_begin + T_zero re-locked; %s",
+                        mode, detail,
                     )
                 except Exception as e:  # noqa: BLE001
+                    # 对齐失败也要重锁 Robot 侧基准（ADR-0010：仅重锁基准）。
+                    # recenter_to_pika 未执行或中途失败 → 这里兜底重锁 T_zero。
+                    robot.reset_reference()
                     logger.warning("对齐失败（仅重锁基准）: %s", e)
             else:
+                # 单臂 teleop 无 get_latest_poses → 仅重锁基准，不做多臂对齐
+                robot.reset_reference()
                 logger.info("Re-centered: T_begin + T_zero re-locked at current pose")
         teleop.step()
         action = teleop.get_action()
